@@ -8,13 +8,19 @@ version = "0.1.0"
 description = "Personal automated trading bot with pluggable strategies, risk manager and ledger."
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.3",
+    "PyYAML==6.0.4",
+    "keyring==25.7.0",
+]
 
 [project.optional-dependencies]
 dev = [
     "pytest==9.2.0",
     "ruff==0.17.6",
     "mypy==2.4.1",
+    "types-PyYAML==6.0.12.20261113",
 ]
 
 [tool.setuptools.packages.find]

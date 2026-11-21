@@ -1,0 +1,17 @@
+# Non-secret defaults. Secrets (DB password, IBKR credentials) come from the
+# OS keyring or a git-ignored .env file, never from this file.
+environment: dev
+base_currency: SEK
+log_level: INFO
+database:
+  host: 127.0.0.1
+  port: 5432
+  name: tradingbot
+  user: tradingbot
+ibkr:
+  host: 127.0.0.1
+  port: 7497
+  client_id: 1
+dashboard:
+  host: 127.0.0.1
+  port: 8000

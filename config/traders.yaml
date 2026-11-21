@@ -1,0 +1,14 @@
+# Schema stub. Fake values only.
+traders: []
+# traders:
+#   - id: example-trader
+#     strategy: example_strategy
+#     params:
+#       lookback_days: 90
+#       threshold: 0.4
+#     universe: [EXAMPLE1, EXAMPLE2]
+#     schedule: weekly
+#     budget_share: 0.4
+#     approval: manual
+#     account: paper-account
+#     enabled: false

@@ -30,3 +30,7 @@ scripts/check.sh   # ruff, mypy and pytest
 ```
 
 This project is not financial or tax advice.
+
+## Configuration
+
+Non-secret settings live in `config/settings.yaml` and traders in `config/traders.yaml`. Any setting can be overridden with `TRADINGBOT_*` environment variables (nested with `__`) or a git-ignored `.env` (see `.env.example`). Secrets such as the DB password and IBKR credentials come from the OS keyring (`tradingbot.keyring_store`) or `.env`, never from the YAML files.
