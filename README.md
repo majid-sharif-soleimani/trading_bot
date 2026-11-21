@@ -29,6 +29,28 @@ pip install -e ".[dev]"
 scripts/check.sh   # ruff, mypy and pytest
 ```
 
+### Database (local)
+
+```
+cp .env.example .env            # set TRADINGBOT_DB_PASSWORD
+docker compose up -d            # PostgreSQL on 127.0.0.1:5432
+alembic upgrade head            # URL from TRADINGBOT_DATABASE_URL, else settings + password
+```
+
+`TRADINGBOT_DATABASE_URL` (optional) overrides the URL used by Alembic; otherwise it is built from
+settings plus the password from `.env` or the keyring.
+
+DB tests are marked `db` and skipped unless `TRADINGBOT_TEST_DATABASE_URL` points at a separate
+database whose name ends in `_test` (the fixture refuses anything else). Create it once:
+
+```
+docker compose exec db createdb -U tradingbot tradingbot_test
+export TRADINGBOT_TEST_DATABASE_URL=postgresql+psycopg://tradingbot:<password>@127.0.0.1:5432/tradingbot_test
+pytest
+```
+
+CI runs them against a Postgres service container.
+
 This project is not financial or tax advice.
 
 ## Configuration

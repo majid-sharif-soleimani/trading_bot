@@ -13,6 +13,10 @@ dependencies = [
     "pydantic-settings==2.16.3",
     "PyYAML==6.0.4",
     "keyring==25.7.0",
+    # Database: ORM/core, PostgreSQL driver (psycopg 3) and schema migrations.
+    "SQLAlchemy==2.0.58",
+    "psycopg[binary]==3.3.9",
+    "alembic==1.20.1",
 ]
 
 [project.optional-dependencies]
@@ -32,6 +36,7 @@ tradingbot = ["py.typed"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
+markers = ["db: needs a PostgreSQL test database (TRADINGBOT_TEST_DATABASE_URL)"]
 
 [tool.ruff]
 target-version = "py312"

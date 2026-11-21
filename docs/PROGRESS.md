@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 0 — Setup
-- **Current task:** T0.5
+- **Current task:** Phase 0 gate review
 - **Last updated:** 2026-11-21
 
 ## Phase status
@@ -14,7 +14,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
-| 0 Setup | In progress | 4/5 | — |
+| 0 Setup | Gate review | 5/5 | — |
 | 1 Data | Not started | 0/6 | — |
 | 2 Backtest | Not started | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
@@ -43,6 +43,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-21 | T0.5 Database | compose.yaml (postgres:18.3, loopback-only, password from env), SQLAlchemy Base with naming convention, database_url/make_engine (password from settings or keyring, hidden in str), Alembic with empty 0001 migration, db test fixture (skips unless URL set and DB name ends in _test), CI postgres service. Deps: SQLAlchemy 2.0.58, psycopg[binary] 3.3.9, alembic 1.20.1. eng-reviewer APPROVE after fixes; minor findings deferred (env.py use make_engine, stronger naming-convention test). | this commit |
 | 2026-11-21 | T0.4 Settings and secrets | AppSettings (YAML + TRADINGBOT_ env + .env, loopback-only dashboard), TraderConfig/TradersFile with Decimal-exact YAML parsing, keyring helper, config templates, .env.example (fake values). Deps: pydantic 2.14.4, pydantic-settings 2.16.3, PyYAML 6.0.4, keyring 25.7.0. eng-reviewer APPROVE; minor findings deferred (reject non-finite Decimals in params, tests for precedence/localhost/KeyringError, per-account budget rule). | this commit |
 | 2026-11-21 | T0.3 Quality tooling | ruff (E,F,W,I,B,UP,SIM,RUF), mypy with strict flags for domain/ledger/risk, pytest strict config, scripts/check.sh, GitHub Actions CI. eng-reviewer APPROVE; minor findings deferred (SHA-pin actions, pip cache, per-library ignore_missing_imports later). | this commit |
 | 2026-11-21 | T0.2 Project skeleton | pyproject (dev pins: pytest 9.2.0, ruff 0.17.6, mypy 2.4.1), src/tradingbot with 12 subpackages, smoke tests. eng-reviewer APPROVE; 4 minor findings deferred (setuptools pin, single-source version, auto-discover modules in smoke test). | this commit |

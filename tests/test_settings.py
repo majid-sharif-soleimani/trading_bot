@@ -18,6 +18,7 @@ def write(tmp_path: Path, text: str, name: str = "s.yaml") -> Path:
 
 def test_real_settings_load(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("TRADINGBOT_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("TRADINGBOT_DB_PASSWORD", raising=False)
     s = load_settings(SETTINGS)
     assert s.environment == "dev"
     assert s.base_currency == "SEK"
@@ -35,6 +36,7 @@ def test_env_override(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_dotenv_override_and_password(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TRADINGBOT_DB_PASSWORD", raising=False)
     monkeypatch.delenv("TRADINGBOT_LOG_LEVEL", raising=False)
     env = write(tmp_path, "TRADINGBOT_LOG_LEVEL=DEBUG\nTRADINGBOT_DB_PASSWORD=fake\n", ".env")
     s = load_settings(SETTINGS, env_file=env)

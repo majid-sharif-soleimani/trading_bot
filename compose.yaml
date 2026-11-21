@@ -1,0 +1,20 @@
+services:
+  db:
+    image: postgres:18.3
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tradingbot
+      POSTGRES_DB: tradingbot
+      POSTGRES_PASSWORD: ${TRADINGBOT_DB_PASSWORD:?set TRADINGBOT_DB_PASSWORD in .env or the environment}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - tradingbot_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tradingbot -d tradingbot"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  tradingbot_pgdata:
