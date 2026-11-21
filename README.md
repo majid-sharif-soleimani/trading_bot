@@ -2,7 +2,7 @@
 
 Personal automated trading bot for Swedish, European and global (UCITS ETF) markets, with pluggable strategies, a central risk manager, a double-entry ledger and P&L reporting.
 
-Status: planning. No code yet.
+Status: project skeleton exists (packages and a smoke test); no functionality yet.
 
 ## Planned features
 
@@ -22,6 +22,11 @@ Status: planning. No code yet.
 
 ## How to run
 
-Not available yet. Setup instructions arrive with Phase 0.
+```
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -e ".[dev]"
+pytest
+```
 
 This project is not financial or tax advice.
