@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 1 — Data
-- **Current task:** T1.5
+- **Current task:** T1.6 (needs owner approval of the universe)
 - **Last updated:** 2026-11-21
 
 ## Phase status
@@ -14,8 +14,9 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
+| 2026-11-21 | T1.5 Data sync and quality | `tradingbot data sync` / `data quality` (typer): universe loader (validates via Instrument, rejects duplicates/unknown keys), price upsert quantized to 8 dp with IS DISTINCT FROM and inserted vs revised counts, FX incremental, dedupe + 1000-row chunks (also in store_fx_rates), per-instrument commit and failure isolation, CLI exit codes. Quality report (Markdown, `reports/`): gaps, extra bars, non-positive/invalid bars, adj jumps >25%, unmatched raw jumps (possible split), staleness, FX gaps >7 days. Second sync writes 0 rows (DB test). eng-reviewer APPROVE; minor fixes applied in one round (broad per-item catch, tracebacks, ISIN clash message). Deferred: DB-backed tests for build_report stale/extra/FX gap, CLI test against a real empty DB. Docs update landed in a follow-up commit. | 5abb36b |
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
-| 1 Data | In progress | 4/6 | — |
+| 1 Data | In progress | 5/6 | — |
 | 2 Backtest | Not started | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
@@ -35,6 +36,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-21 | Sync refetches full price history per instrument (adj_close is fetch-date dependent) and upserts only changed rows; FX incremental with 10-day overlap; universe from `config/universe.yaml` with `source_symbol` kept in config only; CLI via `typer` 0.29.2 | Idempotent re-runs, revisions visible, no vendor detail in the schema (T1.5) |
 | 2026-11-21 | Calendars via `exchange_calendars` 4.13.2 keyed by MIC (XSTO, XETR, XLON, XAMS, XPAR, XSWX); session times in UTC; fixed start 2005-01-01, rolling end ~1 year ahead; pandas/numpy pinned as transitive deps | Maintained holiday and early-close rules; UTC is unambiguous across DST (T1.4) |
 | 2026-11-21 | FX source is the Riksbank SWEA API (SEKEURPMI, SEKUSDPMI; SEK per 1 unit); lookup uses the latest fixing on or before the day, max 7 days stale, inverse pair as 1/rate at 10 decimals | Official SEK fixing quoted directly, no EUR cross needed (T1.3) |
 | 2026-11-21 | `daily_bars` returns `list[Bar]` instead of a pandas DataFrame; Yahoo adapter undoes split adjustment to give raw OHLC | No pandas dependency, Decimal end to end; Bar wants as-traded prices (T1.2) |
