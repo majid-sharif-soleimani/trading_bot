@@ -8,7 +8,7 @@ Legend: review `E` = eng-reviewer, `F` = finance-reviewer. Model `S` = Sonnet, `
 
 ## Tasks
 
-- [ ] **T1.1 Market domain models** — `Instrument` (symbol, ISIN, exchange, currency), `Bar`, `FxRate`; tables `instruments`, `prices`, `fx_rates` with migration. Done when: models and migration tested. Review: E · Model: S
+- [x] **T1.1 Market domain models** — `Instrument` (symbol, ISIN, exchange, currency), `Bar`, `FxRate`; tables `instruments`, `prices`, `fx_rates` with migration. Done when: models and migration tested. Review: E · Model: S
 - [ ] **T1.2 Price source adapter** — `MarketData` protocol and a free daily-bar adapter (adjusted for dividends and splits). Done when: tested against recorded fixtures, adjustment verified on a known split. Review: F+E · Model: S
 - [ ] **T1.3 FX rate source** — daily EUR/SEK and USD/SEK from an official source (Riksbank or ECB, decided in the task). Done when: rates stored, weekends and holidays handled. Review: F+E · Model: S
 - [ ] **T1.4 Exchange calendars** — wrapper over `exchange_calendars` for Stockholm and the European exchanges in the universe. Done when: trading days and close times tested. Review: F+E · Model: S

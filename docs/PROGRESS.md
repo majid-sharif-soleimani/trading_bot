@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 1 — Data
-- **Current task:** T1.1
+- **Current task:** T1.2
 - **Last updated:** 2026-11-21
 
 ## Phase status
@@ -15,7 +15,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
-| 1 Data | In progress | 0/6 | — |
+| 1 Data | In progress | 1/6 | — |
 | 2 Backtest | Not started | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
@@ -44,6 +44,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-21 | T1.1 Market domain models | Frozen dataclasses Instrument (ISIN Luhn, ISO currency, MIC), Bar (raw OHLC + adj_close, Decimal), FxRate (quote per base); tables instruments/prices/fx_rates with check and unique constraints; migration 0002 (up/down, compare_metadata clean, db tests pass). eng-reviewer APPROVE; minor findings deferred (enforce Decimal/finite in Bar/FxRate, DB CHECKs for currency format, document `source` and upsert rule, private validate_currency, adj_close docstring). | this commit |
 | 2026-11-21 | Phase 0 gate | PASS by eng-reviewer, no blocking findings; 6 minor findings deferred (see results/phase-0-gate.md). | this commit |
 | 2026-11-21 | T0.5 Database | compose.yaml (postgres:18.3, loopback-only, password from env), SQLAlchemy Base with naming convention, database_url/make_engine (password from settings or keyring, hidden in str), Alembic with empty 0001 migration, db test fixture (skips unless URL set and DB name ends in _test), CI postgres service. Deps: SQLAlchemy 2.0.58, psycopg[binary] 3.3.9, alembic 1.20.1. eng-reviewer APPROVE after fixes; minor findings deferred (env.py use make_engine, stronger naming-convention test). | this commit |
 | 2026-11-21 | T0.4 Settings and secrets | AppSettings (YAML + TRADINGBOT_ env + .env, loopback-only dashboard), TraderConfig/TradersFile with Decimal-exact YAML parsing, keyring helper, config templates, .env.example (fake values). Deps: pydantic 2.14.4, pydantic-settings 2.16.3, PyYAML 6.0.4, keyring 25.7.0. eng-reviewer APPROVE; minor findings deferred (reject non-finite Decimals in params, tests for precedence/localhost/KeyringError, per-account budget rule). | this commit |

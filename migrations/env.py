@@ -6,6 +6,7 @@ from pathlib import Path
 from alembic import context
 from sqlalchemy import create_engine
 
+from tradingbot.data import tables  # noqa: F401  (registers tables on Base.metadata)
 from tradingbot.db import Base, database_url, resolve_password
 from tradingbot.settings import AppSettings, load_settings
 
