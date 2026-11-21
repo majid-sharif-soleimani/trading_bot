@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 1 — Data
-- **Current task:** T1.3
+- **Current task:** T1.4
 - **Last updated:** 2026-11-21
 
 ## Phase status
@@ -15,7 +15,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
-| 1 Data | In progress | 2/6 | — |
+| 1 Data | In progress | 3/6 | — |
 | 2 Backtest | Not started | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
@@ -35,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-21 | FX source is the Riksbank SWEA API (SEKEURPMI, SEKUSDPMI; SEK per 1 unit); lookup uses the latest fixing on or before the day, max 7 days stale, inverse pair as 1/rate at 10 decimals | Official SEK fixing quoted directly, no EUR cross needed (T1.3) |
 | 2026-11-21 | `daily_bars` returns `list[Bar]` instead of a pandas DataFrame; Yahoo adapter undoes split adjustment to give raw OHLC | No pandas dependency, Decimal end to end; Bar wants as-traded prices (T1.2) |
 | 2026-11-21 | Security doc: DB password may come from a git-ignored `.env` for local dev, besides the keyring | Docker Compose needs it to initialise Postgres; matches CLAUDE.md (Phase 0 gate finding 1) |
 | 2026-11-21 | Plan v2: split into phases with progress tracking | Allow resuming any phase at any time |
@@ -45,6 +46,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-21 | T1.3 FX rate source | `FxSource` protocol (shared `DataSourceError`), Riksbank SWEA adapter (Decimal parsing, malformed rows fail the call), `store_fx_rates` idempotent upsert (writes only on change, RETURNING count), `fx_rate` lookup (no look-ahead, 7-day staleness, inverse pair). Synthetic fixtures incl. Midsummer gap; DB tests pass on local test DB. finance-reviewer and eng-reviewer APPROVE; minor findings deferred: dedupe and chunk upsert batches, quantize before insert and log revised rates (T1.5); fixing published ~16:15 Stockholm, so decision-time callers must use D-1 (document before Phase 2); explicit rounding mode; reject negative max_stale_days; parse_constant for NaN; Easter gap and inverse look-ahead tests. | this commit |
 | 2026-11-21 | T1.2 Price source adapter | `PriceSource` protocol (daily_bars -> list[Bar]) and Yahoo chart-JSON adapter (stdlib urllib, injected fetch and clock): raw OHLC rebuilt by undoing all splits up to today, adj_close passed through, exchange-local dates, unfinished current-day bar dropped, bad rows skipped with warnings. Fixtures (AAPL 4:1 split real values, others synthetic). finance-reviewer and eng-reviewer APPROVE in round 2; minor findings deferred (full download from start to today on every call, consider caching; adj_close depends on fetch date, handle in T1.5 storage). | this commit |
 | 2026-11-21 | T1.1 Market domain models | Frozen dataclasses Instrument (ISIN Luhn, ISO currency, MIC), Bar (raw OHLC + adj_close, Decimal), FxRate (quote per base); tables instruments/prices/fx_rates with check and unique constraints; migration 0002 (up/down, compare_metadata clean, db tests pass). eng-reviewer APPROVE; minor findings deferred (enforce Decimal/finite in Bar/FxRate, DB CHECKs for currency format, document `source` and upsert rule, private validate_currency, adj_close docstring). | this commit |
 | 2026-11-21 | Phase 0 gate | PASS by eng-reviewer, no blocking findings; 6 minor findings deferred (see results/phase-0-gate.md). | this commit |

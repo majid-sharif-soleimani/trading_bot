@@ -63,4 +63,8 @@ class MarketData(Protocol):
     def trading_days(self, exchange: str, start: date, end: date) -> list[date]: ...
 ```
 
-`PriceSource` (`data/sources.py`) is the daily-bars part of `MarketData`; `fx_rate` and `trading_days` come in T1.3 and T1.4. `adj_close` levels depend on the fetch date: a new dividend or split rescales the whole history. Storage must therefore refetch the full history, or derive adjustment factors from raw close plus corporate actions.
+`PriceSource` (`data/sources.py`) is the daily-bars part of `MarketData`; `trading_days` comes in T1.4.
+
+`FxSource` (`data/sources.py`, `daily_rates(base, quote, start, end) -> list[FxRate]`) is the fx part. Source: Sveriges Riksbank SWEA daily SEK fixings (EUR/SEK, USD/SEK), stored in `fx_rates` by `data/fx_store.py`. `fx_rate(session, base, quote, on)` returns the rate for `on` or the latest published before it (weekends, holidays), never a later one; it raises if none exists within 7 days, returns 1 for base == quote, and uses 1/rate (10 decimals) if only the inverse pair is stored.
+
+`adj_close` levels depend on the fetch date: a new dividend or split rescales the whole history. Storage must therefore refetch the full history, or derive adjustment factors from raw close plus corporate actions.
