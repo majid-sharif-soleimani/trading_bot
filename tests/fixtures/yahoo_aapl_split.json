@@ -1,0 +1,70 @@
+{
+ "chart": {
+  "result": [
+   {
+    "meta": {
+     "currency": "USD",
+     "symbol": "X",
+     "exchangeTimezoneName": "America/New_York",
+     "gmtoffset": -14400
+    },
+    "timestamp": [
+     1598535000,
+     1598621400,
+     1598880600
+    ],
+    "indicators": {
+     "quote": [
+      {
+       "open": [
+        127.58,
+        126.44,
+        127.58
+       ],
+       "high": [
+        127.85,
+        126.99,
+        131.0
+       ],
+       "low": [
+        123.7,
+        124.58,
+        126.0
+       ],
+       "close": [
+        125.01,
+        124.8075,
+        129.04
+       ],
+       "volume": [
+        155552000,
+        187630000,
+        225702700
+       ]
+      }
+     ],
+     "adjclose": [
+      {
+       "adjclose": [
+        124.385,
+        124.1835,
+        128.3948
+       ]
+      }
+     ]
+    },
+    "events": {
+     "splits": {
+      "1598880600": {
+       "date": 1598880600,
+       "numerator": 4,
+       "denominator": 1,
+       "splitRatio": "4:1"
+      }
+     }
+    }
+   }
+  ],
+  "error": null
+ }
+}

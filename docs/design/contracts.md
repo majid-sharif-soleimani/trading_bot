@@ -58,7 +58,9 @@ Implementations:
 
 ```python
 class MarketData(Protocol):
-    def daily_bars(self, symbol: str, start: date, end: date) -> pd.DataFrame: ...
+    def daily_bars(self, symbol: str, start: date, end: date) -> list[Bar]: ...  # inclusive, ascending, raw OHLC + adj_close, Decimal
     def fx_rate(self, base: str, quote: str, on: date) -> Decimal: ...
     def trading_days(self, exchange: str, start: date, end: date) -> list[date]: ...
 ```
+
+`PriceSource` (`data/sources.py`) is the daily-bars part of `MarketData`; `fx_rate` and `trading_days` come in T1.3 and T1.4. `adj_close` levels depend on the fetch date: a new dividend or split rescales the whole history. Storage must therefore refetch the full history, or derive adjustment factors from raw close plus corporate actions.

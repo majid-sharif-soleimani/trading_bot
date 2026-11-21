@@ -1,0 +1,68 @@
+{
+ "chart": {
+  "result": [
+   {
+    "meta": {
+     "currency": "USD",
+     "symbol": "X",
+     "exchangeTimezoneName": "America/New_York",
+     "gmtoffset": -14400
+    },
+    "timestamp": [
+     1604496600,
+     1604583000,
+     1604669400
+    ],
+    "indicators": {
+     "quote": [
+      {
+       "open": [
+        100.0,
+        101.0,
+        102.0
+       ],
+       "high": [
+        102.0,
+        103.0,
+        104.0
+       ],
+       "low": [
+        99.0,
+        100.0,
+        101.0
+       ],
+       "close": [
+        101.5,
+        102.5,
+        103.0
+       ],
+       "volume": [
+        1000,
+        2000,
+        3000
+       ]
+      }
+     ],
+     "adjclose": [
+      {
+       "adjclose": [
+        101.297,
+        102.295,
+        103.0
+       ]
+      }
+     ]
+    },
+    "events": {
+     "dividends": {
+      "1604669400": {
+       "amount": 0.2,
+       "date": 1604669400
+      }
+     }
+    }
+   }
+  ],
+  "error": null
+ }
+}
