@@ -63,8 +63,10 @@ class MarketData(Protocol):
     def trading_days(self, exchange: str, start: date, end: date) -> list[date]: ...
 ```
 
-`PriceSource` (`data/sources.py`) is the daily-bars part of `MarketData`; `trading_days` comes in T1.4.
+`PriceSource` (`data/sources.py`) is the daily-bars part of `MarketData`; `trading_days` is in `data/calendars.py` (T1.4).
 
 `FxSource` (`data/sources.py`, `daily_rates(base, quote, start, end) -> list[FxRate]`) is the fx part. Source: Sveriges Riksbank SWEA daily SEK fixings (EUR/SEK, USD/SEK), stored in `fx_rates` by `data/fx_store.py`. `fx_rate(session, base, quote, on)` returns the rate for `on` or the latest published before it (weekends, holidays), never a later one; it raises if none exists within 7 days, returns 1 for base == quote, and uses 1/rate (10 decimals) if only the inverse pair is stored.
+
+Calendars (`data/calendars.py`, wraps `exchange_calendars`, keyed by MIC: XSTO, XETR, XLON, XAMS, XPAR, XSWX): `trading_days(exchange, start, end) -> list[date]` (inclusive, ascending), `is_trading_day`, `previous_trading_day`/`next_trading_day` (strictly before/after), `session_open`/`session_close(exchange, day) -> datetime` (timezone-aware UTC, reflects early closes). An unknown MIC, start > end, a date outside the library's calendar bounds, or a session query on a non-trading day raises `CalendarError`; nothing is silently truncated.
 
 `adj_close` levels depend on the fetch date: a new dividend or split rescales the whole history. Storage must therefore refetch the full history, or derive adjustment factors from raw close plus corporate actions.

@@ -17,6 +17,11 @@ dependencies = [
     "SQLAlchemy==2.0.58",
     "psycopg[binary]==3.3.9",
     "alembic==1.20.1",
+    # Exchange trading calendars (sessions, holidays, early closes); pulls in pandas/numpy.
+    "exchange_calendars==4.13.2",
+    # Transitive deps of exchange_calendars, pinned explicitly per project policy.
+    "pandas==3.1.1",
+    "numpy==2.5.5",
 ]
 
 [project.optional-dependencies]
@@ -36,6 +41,9 @@ tradingbot = ["py.typed"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --strict-config"
+filterwarnings = [
+    "ignore:Series.values returning an ndarray:pandas.errors.Pandas4Warning",
+]
 markers = ["db: needs a PostgreSQL test database (TRADINGBOT_TEST_DATABASE_URL)"]
 
 [tool.ruff]
@@ -69,3 +77,7 @@ disallow_untyped_decorators = true
 no_implicit_reexport = true
 strict_equality = true
 extra_checks = true
+
+[[tool.mypy.overrides]]
+module = ["exchange_calendars", "exchange_calendars.*", "pandas"]
+ignore_missing_imports = true
