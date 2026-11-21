@@ -1,0 +1,13 @@
+# Example universe. Copy to config/universe.yaml (T1.6 creates the real one).
+# source_symbol is the Yahoo ticker; it defaults to symbol.
+instruments:
+  - symbol: XACT-OMXS30
+    isin: SE0001493776
+    exchange: XSTO
+    currency: SEK
+    source_symbol: XACT30.ST
+  - symbol: EUNL
+    isin: IE00B4L5Y983
+    exchange: XETR
+    currency: EUR
+    source_symbol: EUNL.DE

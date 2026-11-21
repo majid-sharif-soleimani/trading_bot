@@ -1,5 +1,6 @@
 """Storage and lookup of daily FX rates in `fx_rates`."""
 
+from collections.abc import Iterator, Sequence
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -14,6 +15,15 @@ from tradingbot.domain.market import FxRate
 _RATE_QUANTUM = Decimal("0.0000000001")
 
 
+# Rows per INSERT statement, to stay well under the driver's bind-parameter limit.
+CHUNK_SIZE = 1000
+
+
+def chunked[T](items: Sequence[T], size: int = CHUNK_SIZE) -> Iterator[Sequence[T]]:
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
 class FxRateNotFoundError(LookupError):
     """No stored rate within the allowed staleness window."""
 
@@ -24,20 +34,30 @@ def store_fx_rates(session: Session, rates: list[FxRate], source: str) -> int:
     Existing rows are updated only if rate or source differ, so re-running with
     identical data writes nothing. The caller commits.
     """
-    if not rates:
-        return 0
-    values = [
-        {"base": r.base, "quote": r.quote, "date": r.day, "rate": r.rate, "source": source}
+    # Dedupe on (base, quote, day), last one wins, and quantize to the column scale
+    # before comparing, so unchanged data never counts as a change.
+    unique = {
+        (r.base, r.quote, r.day): {
+            "base": r.base,
+            "quote": r.quote,
+            "date": r.day,
+            "rate": r.rate.quantize(_RATE_QUANTUM),
+            "source": source,
+        }
         for r in rates
-    ]
-    stmt = insert(FxRateRow).values(values)
-    stmt = stmt.on_conflict_do_update(
-        constraint="uq_fx_rates_base_quote_date",
-        set_={"rate": stmt.excluded.rate, "source": stmt.excluded.source},
-        where=(FxRateRow.rate.is_distinct_from(stmt.excluded.rate))
-        | (FxRateRow.source.is_distinct_from(stmt.excluded.source)),
-    )
-    return len(session.execute(stmt.returning(FxRateRow.id)).all())
+    }
+    values = list(unique.values())
+    written = 0
+    for chunk in chunked(values):
+        stmt = insert(FxRateRow).values(list(chunk))
+        stmt = stmt.on_conflict_do_update(
+            constraint="uq_fx_rates_base_quote_date",
+            set_={"rate": stmt.excluded.rate, "source": stmt.excluded.source},
+            where=(FxRateRow.rate.is_distinct_from(stmt.excluded.rate))
+            | (FxRateRow.source.is_distinct_from(stmt.excluded.source)),
+        )
+        written += len(session.execute(stmt.returning(FxRateRow.id)).all())
+    return written
 
 
 def _latest(

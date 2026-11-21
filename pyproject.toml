@@ -13,6 +13,8 @@ dependencies = [
     "pydantic-settings==2.16.3",
     "PyYAML==6.0.4",
     "keyring==25.7.0",
+    # CLI framework named in docs/design/structure.md.
+    "typer==0.29.2",
     # Database: ORM/core, PostgreSQL driver (psycopg 3) and schema migrations.
     "SQLAlchemy==2.0.58",
     "psycopg[binary]==3.3.9",
@@ -31,6 +33,9 @@ dev = [
     "mypy==2.4.1",
     "types-PyYAML==6.0.12.20261113",
 ]
+
+[project.scripts]
+tradingbot = "tradingbot.cli:app"
 
 [tool.setuptools.packages.find]
 where = ["src"]
