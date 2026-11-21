@@ -1,0 +1,25 @@
+# Phase 3 — Ledger, risk and multiple traders
+
+**Goal:** several traders running together in backtest, through the coordinator, the risk manager and a double-entry ledger.
+**Requires:** Phase 2 gate.
+**Read first:** `docs/design/ledger.md`, `docs/design/risk.md`, `docs/design/contracts.md` (Trader), `docs/design/evaluation.md`.
+
+Legend: review `E` = eng-reviewer, `F` = finance-reviewer. Model `S` = Sonnet, `O` = Opus. Status: `[ ]` open, `[~]` in progress, `[x]` done.
+
+All tasks in this phase need both reviews.
+
+## Tasks
+
+- [ ] **T3.1 Ledger schema** — `accounts`, `events`, `journal_entries`, `journal_lines` with migration; invariants: every entry sums to zero, no update or delete. Done when: invariant tests pass, including a database-level guard. Review: F+E · Model: O
+- [ ] **T3.2 Posting rules** — fill, commission, FX conversion, dividend, withholding tax, deposit, withdrawal, side costs; SEK and original currency. Done when: golden entries pass for each event type. Review: F+E · Model: O
+- [ ] **T3.3 Trader configuration** — load `traders.yaml` into `TraderConfig`, allocations over time. Done when: invalid configs are rejected with clear errors. Review: F+E · Model: S
+- [ ] **T3.4 Coordinator** — weights to quantities per trader, aggregation, netting, and attribution of netted fills back to each trader. Done when: netting and attribution tests pass. Review: F+E · Model: O
+- [ ] **T3.5 Risk manager** — rules 1 to 9 from `risk.md`, with `risk_log`. Done when: one test per rule, including an attempt to bypass each limit. Review: F+E · Model: O
+- [ ] **T3.6 Multi-trader backtest** — engine runs all enabled traders through coordinator, risk and ledger; daily snapshots; per-trader metrics. Done when: ledger reconciles with simulator state every day of the backtest. Review: F+E · Model: O
+- [ ] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
+
+## Gate
+
+- Backtest gate in `docs/design/evaluation.md`: at least one trader passes, net of costs.
+- No trader passes → owner decides: new strategies (repeat T2.2 and T3.7) or stop the project.
+- Result saved to `docs/results/phase-3-gate.md`.

@@ -1,0 +1,46 @@
+# Progress
+
+Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
+
+## Now
+
+- **Current phase:** 0 — Setup
+- **Current task:** T0.2
+- **Last updated:** 2026-11-21
+
+## Phase status
+
+Status values: Not started · In progress · Gate review · Done · Blocked
+
+| Phase | Status | Tasks done | Gate result |
+|---|---|---|---|
+| 0 Setup | In progress | 1/5 | — |
+| 1 Data | Not started | 0/6 | — |
+| 2 Backtest | Not started | 0/7 | — |
+| 3 Ledger and risk | Not started | 0/7 | — |
+| 4 IBKR | Not started | 0/6 | — |
+| 5 Dashboard | Not started | 0/5 | — |
+| 6 Paper trading | Not started | 0/3 | — |
+| 7 Live | Not started | 0/4 | — |
+| 8 LLM trader | Not started | 0/4 | — |
+| 9 Extensions | Not started | — | — |
+
+## Blockers
+
+None.
+
+## Decisions and changes
+
+Record any change to the plan here, newest first: date, what changed, why.
+
+| Date | Change | Reason |
+|---|---|---|
+| 2026-11-21 | Plan v2: split into phases with progress tracking | Allow resuming any phase at any time |
+
+## Log
+
+One line per finished task, newest first.
+
+| Date | Task | Result | Commit |
+|---|---|---|---|
+| 2026-11-21 | T0.1 Planning docs in the repo | Docs, subagents, resume command, README, CLAUDE.md and .gitignore added. Docs only, no reviewer run. | Initial commit |
