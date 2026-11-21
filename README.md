@@ -26,7 +26,7 @@ Status: project skeleton exists (packages and a smoke test); no functionality ye
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-pytest
+scripts/check.sh   # ruff, mypy and pytest
 ```
 
 This project is not financial or tax advice.

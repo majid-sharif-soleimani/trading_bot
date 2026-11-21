@@ -20,8 +20,7 @@
 
 ## Commands
 
-Defined in Phase 0 (T0.2, T0.3). Planned:
-
+- All checks: `scripts/check.sh`
 - Tests: `pytest`
-- Lint: `ruff check .`
+- Lint: `ruff check .` and `ruff format --check .`
 - Types: `mypy`

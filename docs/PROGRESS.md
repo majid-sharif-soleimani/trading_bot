@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 0 — Setup
-- **Current task:** T0.3
+- **Current task:** T0.4
 - **Last updated:** 2026-11-21
 
 ## Phase status
@@ -14,7 +14,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
-| 0 Setup | In progress | 2/5 | — |
+| 0 Setup | In progress | 3/5 | — |
 | 1 Data | Not started | 0/6 | — |
 | 2 Backtest | Not started | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
@@ -43,5 +43,6 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-21 | T0.3 Quality tooling | ruff (E,F,W,I,B,UP,SIM,RUF), mypy with strict flags for domain/ledger/risk, pytest strict config, scripts/check.sh, GitHub Actions CI. eng-reviewer APPROVE; minor findings deferred (SHA-pin actions, pip cache, per-library ignore_missing_imports later). | this commit |
 | 2026-11-21 | T0.2 Project skeleton | pyproject (dev pins: pytest 9.2.0, ruff 0.17.6, mypy 2.4.1), src/tradingbot with 12 subpackages, smoke tests. eng-reviewer APPROVE; 4 minor findings deferred (setuptools pin, single-source version, auto-discover modules in smoke test). | this commit |
 | 2026-11-21 | T0.1 Planning docs in the repo | Docs, subagents, resume command, README, CLAUDE.md and .gitignore added. Docs only, no reviewer run. | Initial commit |
