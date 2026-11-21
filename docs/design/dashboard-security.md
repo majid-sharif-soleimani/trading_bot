@@ -13,7 +13,7 @@ Linux desktop notifications can be added if needed.
 
 ### Security
 
-- Keys and passwords live only in the OS keyring. No secret in code, config files or git.
+- Keys and passwords live in the OS keyring, or for local development in a git-ignored `.env` file. No secret in code, config files or git.
 - Dashboard on localhost only, with no outside access.
 - Read-only access for analytics; trading access only for the execution layer.
 - Regular database backups.
