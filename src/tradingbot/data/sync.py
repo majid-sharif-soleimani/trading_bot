@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
 
-from sqlalchemy import Row, literal_column, or_, select
+from sqlalchemy import Row, delete, func, literal_column, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from tradingbot.data.calendars import trading_days
 from tradingbot.data.fx_store import chunked, store_fx_rates
 from tradingbot.data.sources import DataSourceError, FxSource, PriceSource
 from tradingbot.data.tables import FxRateRow, InstrumentRow, PriceRow
@@ -33,6 +34,10 @@ DEFAULT_FX_PAIRS: tuple[tuple[str, str], ...] = (("EUR", "SEK"), ("USD", "SEK"))
 
 _PRICE_QUANTUM = Decimal("0.00000001")  # Numeric(20, 8)
 _PRICE_FIELDS = ("open", "high", "low", "close", "adj_close", "volume", "source")
+_EXACT_FIELDS = tuple(f for f in _PRICE_FIELDS if f != "adj_close")
+# Yahoo's adjclose jitters between identical requests (float noise, up to ~6e-7 relative).
+# Real revisions (a new dividend or split) move it by far more, so smaller moves are ignored.
+ADJ_CLOSE_REL_TOLERANCE = Decimal("0.00001")
 
 SessionFactory = Callable[[], Session]
 
@@ -42,6 +47,8 @@ class InstrumentResult:
     symbol: str
     written: int  # rows inserted or updated
     revised: int  # subset of `written` that changed an already-stored date
+    dropped: int = 0  # vendor filler bars (non-trading day, zero volume) not stored
+    deleted: int = 0  # stored rows removed because they precede the entry's history_start
 
 
 @dataclass(frozen=True)
@@ -96,7 +103,8 @@ def store_bars(
     """Upsert bars on (instrument_id, date); return (written, revised).
 
     Bars are deduped by date (last wins) and quantized to 8 decimals first; existing rows
-    are updated only if a value differs. The caller commits.
+    are updated only if a value differs (adj_close beyond ADJ_CLOSE_REL_TOLERANCE, the
+    rest exactly). The caller commits.
     """
     unique = {
         b.day: {
@@ -122,8 +130,10 @@ def store_bars(
             where=or_(
                 *(
                     getattr(PriceRow, f).is_distinct_from(getattr(stmt.excluded, f))
-                    for f in _PRICE_FIELDS
-                )
+                    for f in _EXACT_FIELDS
+                ),
+                func.abs(PriceRow.adj_close - stmt.excluded.adj_close)
+                > stmt.excluded.adj_close * ADJ_CLOSE_REL_TOLERANCE,
             ),
         )
         # xmax = 0 only for freshly inserted rows; otherwise the row was updated.
@@ -142,16 +152,51 @@ def sync_prices(
     today: date,
     start: date = HISTORY_START,
 ) -> InstrumentResult:
+    symbol = entry.instrument.symbol
+    cut = entry.history_start
+    if cut is not None:
+        start = max(start, cut)
     bars = source.daily_bars(entry.source_symbol, start, today)
+    if cut is not None:
+        bars = [b for b in bars if b.day >= cut]
     if not bars:
         raise DataSourceError(f"no bars returned for {entry.source_symbol}")
+    bars, dropped = drop_filler_bars(entry.instrument.exchange, bars)
     with session_factory() as session:
         instrument_id = upsert_instrument(session, entry)
+        deleted = 0
+        if entry.history_start is not None:
+            removed = session.scalars(
+                delete(PriceRow)
+                .where(
+                    PriceRow.instrument_id == instrument_id,
+                    PriceRow.date < entry.history_start,
+                )
+                .returning(PriceRow.id)
+            )
+            deleted = len(removed.all())
         written, revised = store_bars(session, instrument_id, bars, PRICE_SOURCE_NAME)
         session.commit()
     if revised:
-        log.info("%s: %d already-stored bars revised", entry.instrument.symbol, revised)
-    return InstrumentResult(entry.instrument.symbol, written, revised)
+        log.info("%s: %d already-stored bars revised", symbol, revised)
+    if dropped:
+        log.info("%s: %d zero-volume bars on non-trading days dropped", symbol, dropped)
+    if deleted:
+        log.info("%s: %d stored bars before history_start deleted", symbol, deleted)
+    return InstrumentResult(symbol, written, revised, dropped, deleted)
+
+
+def drop_filler_bars(exchange: str, bars: Sequence[Bar]) -> tuple[list[Bar], int]:
+    """Drop zero-volume bars on non-trading days (vendor filler); return (kept, dropped).
+
+    Bars on non-trading days with volume are kept: they may mean the calendar is wrong,
+    and the quality report flags them as calendar disagreements. The bars must lie within
+    the calendar bounds (2005-01-01 to about a year ahead); otherwise CalendarError is
+    raised and the instrument fails, rather than storing bars that cannot be checked.
+    """
+    sessions = set(trading_days(exchange, min(b.day for b in bars), max(b.day for b in bars)))
+    kept = [b for b in bars if b.day in sessions or b.volume > 0]
+    return kept, len(bars) - len(kept)
 
 
 def sync_fx_pair(

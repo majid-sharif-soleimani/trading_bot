@@ -120,6 +120,50 @@ def test_revised_adj_close_updates_only_changed_rows(factory) -> None:  # type: 
         assert count(s, PriceRow) == 5
 
 
+def test_adj_close_noise_is_not_a_revision(factory) -> None:  # type: ignore[no-untyped-def]
+    sync_all(factory, [A], FakePrices({"AAA.ST": bars()}), FakeFx(), TODAY)
+    # Yahoo's adjclose differs by ~1e-6 relative between identical requests.
+    noisy = [
+        Bar(b.day, b.open, b.high, b.low, b.close, b.adj_close * Decimal("1.000005"), b.volume)
+        for b in bars()
+    ]
+    summary = sync_all(factory, [A], FakePrices({"AAA.ST": noisy}), FakeFx(), TODAY)
+    assert summary.instruments[0].written == 0
+
+
+def test_adj_close_change_above_tolerance_is_a_revision(factory) -> None:  # type: ignore[no-untyped-def]
+    sync_all(factory, [A], FakePrices({"AAA.ST": bars()}), FakeFx(), TODAY)
+    changed = [
+        Bar(b.day, b.open, b.high, b.low, b.close, b.adj_close * Decimal("1.00002"), b.volume)
+        for b in bars()
+    ]
+    summary = sync_all(factory, [A], FakePrices({"AAA.ST": changed}), FakeFx(), TODAY)
+    assert summary.instruments[0].revised == 5
+
+
+def test_filler_bars_on_non_trading_days_are_dropped(factory) -> None:  # type: ignore[no-untyped-def]
+    saturday, sunday = date(2024, 6, 8), date(2024, 6, 9)
+    one = Decimal("100")
+    extra = [Bar(saturday, one, one, one, one, one, 0), Bar(sunday, one, one, one, one, one, 7)]
+    summary = sync_all(factory, [A], FakePrices({"AAA.ST": [*extra, *bars()]}), FakeFx(), TODAY)
+    result = summary.instruments[0]
+    assert (result.written, result.dropped) == (6, 1)
+    with factory() as s:
+        stored = set(s.scalars(select(PriceRow.date)))
+    assert saturday not in stored and sunday in stored  # traded volume: kept, reported
+
+
+def test_history_start_cuts_and_deletes_earlier_rows(factory) -> None:  # type: ignore[no-untyped-def]
+    sync_all(factory, [A], FakePrices({"AAA.ST": bars()}), FakeFx(), TODAY)
+    cut = UniverseEntry(A.instrument, A.source_symbol, history_start=DAYS[2])
+    first = sync_all(factory, [cut], FakePrices({"AAA.ST": bars()}), FakeFx(), TODAY)
+    assert (first.instruments[0].written, first.instruments[0].deleted) == (0, 2)
+    second = sync_all(factory, [cut], FakePrices({"AAA.ST": bars()}), FakeFx(), TODAY)
+    assert (second.instruments[0].written, second.instruments[0].deleted) == (0, 0)
+    with factory() as s:
+        assert min(s.scalars(select(PriceRow.date))) == DAYS[2]
+
+
 def test_failing_instrument_does_not_stop_others(factory) -> None:  # type: ignore[no-untyped-def]
     prices = FakePrices({"AAA.ST": DataSourceError("boom"), "BBB.ST": bars()})
     summary = sync_all(factory, [A, B], prices, FakeFx(), TODAY)
@@ -145,7 +189,7 @@ def test_symbol_clash_under_other_isin_fails_clearly(factory) -> None:  # type: 
 
 
 def test_large_history_is_chunked_and_deduped(factory) -> None:  # type: ignore[no-untyped-def]
-    start = date(2000, 1, 3)
+    start = date(2005, 1, 3)  # first day inside the calendar bounds (needed by the filler check)
     many = [
         Bar(
             start + timedelta(days=i),

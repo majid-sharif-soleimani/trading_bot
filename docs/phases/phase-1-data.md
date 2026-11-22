@@ -13,7 +13,7 @@ Legend: review `E` = eng-reviewer, `F` = finance-reviewer. Model `S` = Sonnet, `
 - [x] **T1.3 FX rate source** — daily EUR/SEK and USD/SEK from an official source (Riksbank or ECB, decided in the task). Done when: rates stored, weekends and holidays handled. Review: F+E · Model: S
 - [x] **T1.4 Exchange calendars** — wrapper over `exchange_calendars` for Stockholm and the European exchanges in the universe. Done when: trading days and close times tested. Review: F+E · Model: S
 - [x] **T1.5 Data sync and quality** — `tradingbot data sync`: incremental and idempotent; quality report for gaps, zero or negative prices, outlier jumps. Done when: a second run changes nothing; report generated. Review: E · Model: S
-- [ ] **T1.6 Initial universe** — propose UCITS ETFs and the benchmark in `config/universe.yaml`, with ISIN, exchange and currency. Needs owner approval. Done when: owner approves and data is complete. Review: F · Model: O
+- [x] **T1.6 Initial universe** — propose UCITS ETFs and the benchmark in `config/universe.yaml`, with ISIN, exchange and currency. Needs owner approval. Done when: owner approves and data is complete. Review: F · Model: O
 
 ## Gate
 

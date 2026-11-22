@@ -60,10 +60,17 @@ def check_gaps(subject: str, bars: Sequence[Bar], sessions: Sequence[date]) -> l
 
 
 def check_extra_bars(subject: str, bars: Sequence[Bar], sessions: Sequence[date]) -> list[Finding]:
-    """Bars on days that are not trading days (`sessions` must span the bars)."""
+    """Bars on days that are not trading days (`sessions` must span the bars).
+
+    A bar with volume means the market likely traded, so the calendar may be wrong
+    (`calendar_disagreement`); a zero-volume bar is vendor filler (`extra_bar`), which
+    the sync normally drops before storing.
+    """
     valid = set(sessions)
     return [
-        Finding(subject, "extra_bar", b.day, "bar on non-trading day")
+        Finding(subject, "calendar_disagreement", b.day, f"volume {b.volume} on non-trading day")
+        if b.volume > 0
+        else Finding(subject, "extra_bar", b.day, "zero-volume bar on non-trading day")
         for b in bars
         if b.day not in valid
     ]

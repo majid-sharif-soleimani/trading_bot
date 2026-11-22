@@ -5,8 +5,8 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 1 — Data
-- **Current task:** T1.6 (needs owner approval of the universe)
-- **Last updated:** 2026-11-21
+- **Current task:** Phase 1 gate review
+- **Last updated:** 2026-11-22
 
 ## Phase status
 
@@ -14,9 +14,11 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
+| 2026-11-22 | T1.6 Initial universe | `config/universe.yaml` (5 UCITS ETFs incl. benchmark flag, 4 XSTO large caps), each ISIN/MIC/currency checked against issuer or exchange pages and Yahoo. Sync: filler-bar drop, `history_start` cut, adj_close noise tolerance, exactly-one-benchmark validation. 46 remaining quality exceptions explained in `results/phase-1-data-exceptions.md`. Second sync writes and deletes 0; 186 tests pass against Postgres. finance-reviewer REJECT then APPROVE (round 2) and APPROVE (round 3, after owner swapped ATCO-A for HM-B); eng-reviewer APPROVE on the sync change. Owner approved the list. Deferred: state the spin-off check in the universe header; Xetra Oct-3 calendar question; IBKR symbol mapping (INVE.B form). | this commit |
+| 2026-11-22 | Universe approved by owner: EUNL (benchmark, MSCI World), XMEU, XACT Sverige, IS3N, XGLE; stocks INVE-B, VOLV-B, HM-B, SEB-A. ATCO-A replaced by HM-B (Yahoo adj_close misses ~7% of redemption cash). Sync drops zero-volume bars on non-trading days; per-instrument `history_start` (XMEU 2009-01-02, VOLV-B 2008-01-02); adj_close revisions below 1e-5 relative ignored | Owner decisions; Yahoo data defects found in review (T1.6) |
 | 2026-11-21 | T1.5 Data sync and quality | `tradingbot data sync` / `data quality` (typer): universe loader (validates via Instrument, rejects duplicates/unknown keys), price upsert quantized to 8 dp with IS DISTINCT FROM and inserted vs revised counts, FX incremental, dedupe + 1000-row chunks (also in store_fx_rates), per-instrument commit and failure isolation, CLI exit codes. Quality report (Markdown, `reports/`): gaps, extra bars, non-positive/invalid bars, adj jumps >25%, unmatched raw jumps (possible split), staleness, FX gaps >7 days. Second sync writes 0 rows (DB test). eng-reviewer APPROVE; minor fixes applied in one round (broad per-item catch, tracebacks, ISIN clash message). Deferred: DB-backed tests for build_report stale/extra/FX gap, CLI test against a real empty DB. Docs update landed in a follow-up commit. | 5abb36b |
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
-| 1 Data | In progress | 5/6 | — |
+| 1 Data | Gate review | 6/6 | — |
 | 2 Backtest | Not started | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |

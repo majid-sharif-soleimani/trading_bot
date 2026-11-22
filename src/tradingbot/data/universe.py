@@ -5,6 +5,7 @@ it is a data-vendor detail, and the sync always receives it from the universe fi
 """
 
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 import yaml
@@ -23,6 +24,8 @@ class UniverseError(ValueError):
 class UniverseEntry:
     instrument: Instrument
     source_symbol: str
+    history_start: date | None = None  # bars before this date are not stored (bad vendor data)
+    benchmark: bool = False
 
 
 class _Entry(BaseModel):
@@ -32,6 +35,8 @@ class _Entry(BaseModel):
     exchange: str
     currency: str
     source_symbol: str | None = None
+    history_start: date | None = None
+    benchmark: bool = False
 
 
 class _File(BaseModel):
@@ -53,11 +58,16 @@ def load_universe(path: Path) -> list[UniverseEntry]:
             inst = Instrument(e.symbol, e.isin, e.exchange, e.currency)
         except ValueError as exc:
             raise UniverseError(f"invalid instrument {e.symbol!r}: {exc}") from exc
-        entries.append(UniverseEntry(inst, e.source_symbol or e.symbol))
+        entries.append(
+            UniverseEntry(inst, e.source_symbol or e.symbol, e.history_start, e.benchmark)
+        )
     for label, keys in (
         ("ISIN", [x.instrument.isin for x in entries]),
         ("symbol/exchange", [(x.instrument.symbol, x.instrument.exchange) for x in entries]),
     ):
         if len(set(keys)) != len(keys):
             raise UniverseError(f"duplicate {label} in universe")
+    benchmarks = sum(1 for x in entries if x.benchmark)
+    if benchmarks != 1:
+        raise UniverseError(f"universe must mark exactly one benchmark, found {benchmarks}")
     return entries

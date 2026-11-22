@@ -41,7 +41,15 @@ def test_bar_on_holiday() -> None:
     midsummer_eve = date(2024, 6, 21)
     sessions = trading_days("XSTO", date(2024, 6, 19), date(2024, 6, 24))
     found = check_extra_bars("X", [bar(date(2024, 6, 20)), bar(midsummer_eve)], sessions)
-    assert [f.day for f in found] == [midsummer_eve]
+    assert [(f.day, f.kind) for f in found] == [(midsummer_eve, "calendar_disagreement")]
+
+
+def test_zero_volume_bar_on_holiday_is_filler() -> None:
+    midsummer_eve = date(2024, 6, 21)
+    sessions = trading_days("XSTO", date(2024, 6, 19), date(2024, 6, 24))
+    c = Decimal("100")
+    filler = Bar(midsummer_eve, c, c, c, c, c, 0)
+    assert [f.kind for f in check_extra_bars("X", [filler], sessions)] == ["extra_bar"]
 
 
 def test_adj_jump_flagged() -> None:

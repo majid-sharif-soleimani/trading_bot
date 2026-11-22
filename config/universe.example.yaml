@@ -1,5 +1,6 @@
 # Example universe. Copy to config/universe.yaml (T1.6 creates the real one).
 # source_symbol is the Yahoo ticker; it defaults to symbol.
+# Exactly one entry has benchmark: true. Optional history_start (YYYY-MM-DD) drops earlier bars.
 instruments:
   - symbol: XACT-OMXS30
     isin: SE0001493776
@@ -11,3 +12,4 @@ instruments:
     exchange: XETR
     currency: EUR
     source_symbol: EUNL.DE
+    benchmark: true

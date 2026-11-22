@@ -1,0 +1,70 @@
+# Initial universe (T1.6). source_symbol is the Yahoo ticker; it defaults to symbol.
+# ETFs are UCITS, domiciled in Europe (IE, LU, SE). Stocks are Nasdaq Stockholm large caps.
+# TER is the issuer's figure at the time of writing; check before relying on it.
+# Exactly one entry has benchmark: true. Backtests measured against it start on or after
+# 2009-09-25, its first bar.
+# history_start drops earlier vendor bars. One rule for stocks: Yahoo's adj_close misses the
+# value of redemption-share splits (inlösenprogram), so such stocks start after the last one.
+# Atlas Copco was excluded for this reason (see docs/results/phase-1-data-exceptions.md).
+instruments:
+  # BENCHMARK (buy and hold). iShares Core MSCI World UCITS ETF USD (Acc); IE; TER 0.20%; accumulating.
+  - symbol: EUNL
+    isin: IE00B4L5Y983
+    exchange: XETR
+    currency: EUR
+    source_symbol: EUNL.DE
+    benchmark: true
+  # Xtrackers MSCI Europe UCITS ETF 1C; LU; TER 0.12%; accumulating.
+  # history_start: Yahoo's 2008 bars have zero volume and a different price level (-26% on 2009-01-02).
+  - symbol: XMEU
+    isin: LU0274209237
+    exchange: XETR
+    currency: EUR
+    source_symbol: XMEU.DE
+    history_start: 2009-01-02
+  # XACT Sverige (UCITS ETF), SIX Sweden ESG Selection index; SE; ongoing costs 0.16%; distributing (annual, June).
+  # Distributing: returns use adj_close or cash dividends, never both.
+  - symbol: XACT-SVERIGE
+    isin: SE0001056045
+    exchange: XSTO
+    currency: SEK
+    source_symbol: XACT-SVERIGE.ST
+  # iShares Core MSCI EM IMI UCITS ETF USD (Acc); IE; TER 0.18%; accumulating.
+  - symbol: IS3N
+    isin: IE00BKM4GZ66
+    exchange: XETR
+    currency: EUR
+    source_symbol: IS3N.DE
+  # Xtrackers II Eurozone Government Bond UCITS ETF 1C (defensive asset); LU; TER 0.07%; accumulating.
+  - symbol: XGLE
+    isin: LU0290355717
+    exchange: XETR
+    currency: EUR
+    source_symbol: XGLE.DE
+  # Investor AB, B share (industrial holding company); stock, pays dividends.
+  - symbol: INVE-B
+    isin: SE0015811963
+    exchange: XSTO
+    currency: SEK
+    source_symbol: INVE-B.ST
+  # AB Volvo, B share (trucks and construction equipment); stock, pays dividends.
+  # history_start: redemption-share split in 2007 (see top).
+  - symbol: VOLV-B
+    isin: SE0000115446
+    exchange: XSTO
+    currency: SEK
+    source_symbol: VOLV-B.ST
+    history_start: 2008-01-02
+  # H & M Hennes & Mauritz AB, B share (clothing retail); stock, pays dividends.
+  # Only corporate action since 2005 is a plain 2:1 split in 2010; no redemptions or spin-offs.
+  - symbol: HM-B
+    isin: SE0000106270
+    exchange: XSTO
+    currency: SEK
+    source_symbol: HM-B.ST
+  # Skandinaviska Enskilda Banken, A share (bank); stock, pays dividends.
+  - symbol: SEB-A
+    isin: SE0000148884
+    exchange: XSTO
+    currency: SEK
+    source_symbol: SEB-A.ST

@@ -60,7 +60,10 @@ def _run_quality(
 
 def _echo_sync(summary: SyncSummary) -> None:
     for i in summary.instruments:
-        typer.echo(f"{i.symbol}: {i.written} rows written, {i.revised} revised")
+        typer.echo(
+            f"{i.symbol}: {i.written} rows written, {i.revised} revised,"
+            f" {i.dropped} filler dropped, {i.deleted} deleted"
+        )
     for p in summary.pairs:
         typer.echo(f"{p.base}/{p.quote}: {p.written} rows written")
     for failure in summary.failures:

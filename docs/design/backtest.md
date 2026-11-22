@@ -5,6 +5,7 @@
 - Adjusted daily prices (dividends and splits)
 - Daily FX rates for EUR/SEK and USD/SEK
 - Calendars for Nasdaq Stockholm and European exchanges
+- Missing bars on a trading day: the engine carries the last value forward and does not trade that instrument that day (see `docs/results/phase-1-data-exceptions.md`).
 
 ### Backtest engine
 
