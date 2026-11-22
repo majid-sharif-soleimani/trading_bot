@@ -40,6 +40,14 @@
 - Turnover = (traded SEK / 2) / average portfolio value / years, traded SEK = notional x implied FX (sek_equiv / converted_ccy); the initial buy-in is included.
 - Costs in SEK = commission + slippage cost (x implied FX) + FX fee, per component rounded 0.01 HALF_UP. Cost share = total costs / (net profit + total costs), `None` if that is <= 0.
 
+### Backtest CLI and report (T2.6)
+
+- `tradingbot backtest [--strategy NAME]... [--start] [--end] [--cash] [--schedule] [--symbols] [--params JSON] [--universe] [--costs] [--out]` runs the chosen strategies (default: all three) and the benchmark, then writes one self-contained HTML report (default `reports/backtest.html`) and echoes CAGR, max drawdown and Sharpe per series. Bad input exits non-zero (2 for arguments, 1 for data or run errors).
+- `backtest/inputs.py` is the only DB access: all stored history up to `--end` (so strategies warm up before `--start`), SEK FX per instrument currency, XSTO sessions, `derive_corporate_actions` per instrument, and a `data_snapshot` label `<last day>:bars=<n>:fx=<n>:<sha256[:12]>` over the loaded rows. `backtest/run.py` and `backtest/report.py` are pure.
+- Defaults: buy_and_hold `once`, trend and momentum `monthly`, strategy parameters as in the strategy params classes (trend window 200; momentum lookback 126, skip 0, top_n 1). The strategy universe is all non-benchmark instruments unless `--symbols` is given. `--params` needs a single strategy; JSON floats parse as Decimal.
+- The benchmark is buy_and_hold `once` of the benchmark instrument on the same sessions, cash and cost config, so both curves start on the same date with the same cash.
+- The report shows run parameters, a metrics table (strategies plus benchmark, `n/a` for undefined values), SVG equity and drawdown charts, order-note counts by reason and the assumptions (no withholding tax, no external cash flows, benchmark includes costs, survivorship bias). Output is deterministic: no wall-clock timestamp, the cost config is shown by file name only.
+
 ### Guards against self-deception
 
 - Out-of-sample data: build on one period, test on a period never seen.

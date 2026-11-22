@@ -13,7 +13,7 @@ Legend: review `E` = eng-reviewer, `F` = finance-reviewer. Model `S` = Sonnet, `
 - [x] **T2.3 Cost model** — commission (percent and minimum), FX conversion, slippage; all configurable. Done when: golden tests written with `finance-reviewer` pass. Review: F+E · Model: O
 - [x] **T2.4 Simulator and engine** — `SimBroker` and a day-by-day engine: schedule, next-open fills, cash per currency, FX. Done when: a hand-checked 3-month scenario matches exactly. Review: F+E · Model: O
 - [x] **T2.5 Metrics** — CAGR, max drawdown, recovery time, Sharpe, Sortino, Calmar, profit factor, turnover, cost share. Done when: golden test with known values passes. Review: F+E · Model: S
-- [ ] **T2.6 Backtest CLI and report** — `tradingbot backtest`: HTML report with benchmark comparison. Done when: report generated for all three strategies. Review: E · Model: S
+- [x] **T2.6 Backtest CLI and report** — `tradingbot backtest`: HTML report with benchmark comparison. Done when: report generated for all three strategies. Review: E · Model: S
 - [ ] **T2.7 Robustness tools** — out-of-sample split, walk-forward, parameter sweep, crisis-period breakdown. Done when: each tool produces a report section. Review: F+E · Model: S
 
 ## Gate
