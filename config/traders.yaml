@@ -2,10 +2,11 @@
 traders: []
 # traders:
 #   - id: example-trader
-#     strategy: example_strategy
-#     params:
-#       lookback_days: 90
-#       threshold: 0.4
+#     strategy: momentum        # buy_and_hold | trend | momentum
+#     params:                   # momentum: lookback, skip, top_n
+#       lookback: 126           # trend: window; buy_and_hold: weights
+#       skip: 0
+#       top_n: 1
 #     universe: [EXAMPLE1, EXAMPLE2]
 #     schedule: weekly
 #     budget_share: 0.4
