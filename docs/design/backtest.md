@@ -30,6 +30,16 @@
 - `derive_corporate_actions` must be smoke-tested on a real stored series before Phase 2 runs rely on it.
 - Result: equity curve (value in SEK at carried-forward closes, cash per currency, positions), fills, cash events, order notes (deferred, cancelled, reduced, skipped), decisions, `data_snapshot`.
 
+### Metrics (T2.5: `backtest/metrics.py`)
+
+- Metrics assume no external cash flows (a deposit or withdrawal would count as P&L). A benchmark series must start at its start value on the backtest's first-session date so the windows match.
+- Pure, Decimal, one code path for a backtest (`compute_metrics`, start = initial SEK cash) and a benchmark value series (`value_series_metrics`, start = first value).
+- Annualisation: 252 periods for Sharpe and Sortino (sample stdev, n-1; Sortino downside deviation divides by all N returns, target = risk-free), 365.25 days for CAGR and turnover years. rf_daily = (1+rf)^(1/252) - 1.
+- CAGR, drawdown, recovery (trough back to the previous peak level) and longest drawdown are on daily SEK total value; ratios are `None` when undefined (zero volatility, no drawdown, no losing day, < 2 points).
+- Profit factor is day-based (sum of positive over sum of negative daily SEK P&L, including costs, dividends and FX) because trades are rebalances, not round trips.
+- Turnover = (traded SEK / 2) / average portfolio value / years, traded SEK = notional x implied FX (sek_equiv / converted_ccy); the initial buy-in is included.
+- Costs in SEK = commission + slippage cost (x implied FX) + FX fee, per component rounded 0.01 HALF_UP. Cost share = total costs / (net profit + total costs), `None` if that is <= 0.
+
 ### Guards against self-deception
 
 - Out-of-sample data: build on one period, test on a period never seen.
