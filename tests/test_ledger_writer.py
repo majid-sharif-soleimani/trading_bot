@@ -8,6 +8,7 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from tradingbot.data.tables import InstrumentRow
 from tradingbot.ledger.posting import (
     AccountKey,
     EntryDraft,
@@ -19,6 +20,7 @@ from tradingbot.ledger.posting import (
     reverse,
 )
 from tradingbot.ledger.posting_cash import post_dividend, post_fx_conversion
+from tradingbot.ledger.posting_trade import Conversion, PositionState, post_fill, post_split
 from tradingbot.ledger.tables import AccountRow, EventRow, JournalEntryRow
 from tradingbot.ledger.writer import load_entry, post, post_reversal
 
@@ -124,3 +126,50 @@ def test_refuses_savepoint(ledger: Engine) -> None:
         pytest.raises(RuntimeError, match="top-level"),
     ):
         post(s, "live", *dep)
+
+
+def test_fill_with_conversion_and_split_round_trip(ledger: Engine) -> None:
+    with Session(ledger) as s, s.begin():
+        row = InstrumentRow(symbol="SAP", isin="DE0007164600", exchange="XETR", currency="EUR")
+        s.add(row)
+        s.flush()
+        inst = row.id
+    fill = post_fill(
+        trader_id="t1",
+        instrument_id=inst,
+        side="buy",
+        quantity=D(25),
+        price=D("4.0008"),
+        notional=D("100.02"),
+        commission=D("0.35"),
+        currency="EUR",
+        fx_rate_sek=D("11.2345"),
+        position=PositionState(),
+        day=DAY,
+        source="ibkr",
+        broker_id="f1",
+        conversion=Conversion(D("1130.00"), D("100.37"), D("9.00")),
+    )
+    split = post_split(
+        trader_id="t1",
+        instrument_id=inst,
+        numerator=1,
+        denominator=10,
+        currency="EUR",
+        fx_rate_sek=D("11.2345"),
+        position=fill.position,
+        day=DAY,
+        source="ibkr",
+        broker_id="s1",
+        cash_in_lieu=D("5.00"),
+    )
+    with Session(ledger) as s, s.begin():
+        fill_ids = post(s, "paper", *fill.posting)
+        split_ids = post(s, "paper", *split.posting)
+    with Session(ledger) as s:
+        for ids, posting in ((fill_ids, fill.posting), (split_ids, split.posting)):
+            assert [load_entry(s, i) for i in ids.entry_ids] == list(posting.entries)
+        assert s.get_one(EventRow, split_ids.event_id).payload["position_after"] == {
+            "quantity": "2",
+            "cost_basis": "80.02",
+        }

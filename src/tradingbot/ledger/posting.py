@@ -24,14 +24,41 @@ def round2(value: Decimal) -> Decimal:
     return value.quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def _finite(value: Decimal, what: str) -> Decimal:
+def finite(value: Decimal, what: str) -> Decimal:
     """Return value, or raise ValueError if it is NaN, sNaN or infinite (before any rounding)."""
     if not value.is_finite():
         raise ValueError(f"{what} is not finite ({value})")
     return value
 
 
-def _max_places(value: Decimal, places: int) -> bool:
+def rounded_amount(value: Decimal, what: str) -> Decimal:
+    """Finite check, then HALF_UP to 0.01."""
+    return round2(finite(value, what))
+
+
+def positive_amount(value: Decimal, what: str) -> Decimal:
+    """Like `rounded_amount`, but the rounded value must be > 0."""
+    x = rounded_amount(value, what)
+    if x <= 0:
+        raise ValueError(f"{what} must be positive ({value})")
+    return x
+
+
+def rate_for(currency: str, fx_rate_sek: Decimal | None, what: str) -> Decimal:
+    """Validated SEK rate for `currency` (1 for SEK, which takes none or 1)."""
+    if currency == SEK:
+        if fx_rate_sek is not None and (not fx_rate_sek.is_finite() or fx_rate_sek != 1):
+            raise ValueError(f"{what}: SEK takes no fx rate or 1 ({fx_rate_sek})")
+        return Decimal(1)
+    if fx_rate_sek is None:
+        raise ValueError(f"{what}: no fx rate given for {currency}")
+    if not fx_rate_sek.is_finite() or fx_rate_sek <= 0:
+        raise ValueError(f"{what}: fx rate for {currency} must be positive ({fx_rate_sek})")
+    return fx_rate_sek
+
+
+def max_places(value: Decimal, places: int) -> bool:
+    """True if `value` has at most `places` decimals (finite values only)."""
     exp = value.as_tuple().exponent
     return isinstance(exp, int) and -exp <= places
 
@@ -105,14 +132,32 @@ class Leg:
     quantity: Decimal | None = None
 
 
+def merge_legs(legs: Sequence[Leg]) -> list[Leg]:
+    """One leg per account, in order of first appearance; legs that cancel out are dropped.
+
+    Quantities add up too; a leg with a non-zero quantity survives a zero amount. A position
+    leg whose quantities cancel while its amount does not raises; one where both cancel is dropped.
+    """
+    totals: dict[AccountKey, tuple[Decimal, Decimal | None]] = {}
+    for leg in legs:
+        amt, qty = totals.get(leg.account, (Decimal(0), None))
+        if leg.quantity is not None:
+            qty = (qty or Decimal(0)) + leg.quantity
+        totals[leg.account] = (amt + leg.amount, qty)
+    for acc, (a, q) in totals.items():
+        if q == 0 and a != 0:
+            raise ValueError(f"{acc.kind} legs: quantity nets to zero but amount is {a}")
+    return [Leg(acc, a, q) for acc, (a, q) in totals.items() if a != 0 or q]
+
+
 def _check_line(line: LineDraft, where: str) -> None:
     acc, amt, qty, rate = line.account, line.amount, line.quantity, line.fx_rate_sek
     for name, v in (("amount", amt), ("amount_sek", line.amount_sek), ("fx_rate_sek", rate)):
         if not v.is_finite():
             raise ValueError(f"{where}: {name} is not finite ({v})")
-    if not (_max_places(amt, 2) and _max_places(line.amount_sek, 2)):
+    if not (max_places(amt, 2) and max_places(line.amount_sek, 2)):
         raise ValueError(f"{where}: amounts must be rounded to 0.01 ({amt}, {line.amount_sek})")
-    if rate <= 0 or not _max_places(rate, 10):
+    if rate <= 0 or not max_places(rate, 10):
         raise ValueError(f"{where}: fx_rate_sek must be positive with <= 10 decimals ({rate})")
     if acc.currency == SEK and (rate != 1 or line.amount_sek != amt):
         raise ValueError(f"{where}: SEK line needs fx 1 and amount_sek = amount")
@@ -121,7 +166,7 @@ def _check_line(line: LineDraft, where: str) -> None:
     if (acc.kind == "position") != (qty is not None):
         raise ValueError(f"{where}: quantity only and always on position lines")
     if qty is not None:
-        if not qty.is_finite() or qty == 0 or not _max_places(qty, 8):
+        if not qty.is_finite() or qty == 0 or not max_places(qty, 8):
             raise ValueError(f"{where}: quantity must be finite, non-zero, <= 8 decimals ({qty})")
         if amt != 0 and (qty > 0) != (amt > 0):
             raise ValueError(f"{where}: quantity {qty} and amount {amt} differ in sign")
@@ -190,7 +235,7 @@ def build_entry(
         ccy = leg.account.currency
         if ccy not in rates:
             raise ValueError(f"{description}: no fx rate given for {ccy}")
-        amount = round2(_finite(leg.amount, f"{description}: {leg.account.kind} amount"))
+        amount = round2(finite(leg.amount, f"{description}: {leg.account.kind} amount"))
         rate = rates[ccy]
         lines.append(LineDraft(leg.account, amount, rate, round2(amount * rate), leg.quantity))
     sek_total = sum((ln.amount for ln in lines if ln.currency == SEK), Decimal(0))
@@ -235,7 +280,7 @@ def _capital_move(
     source: str,
     broker_id: str | None,
 ) -> Posting:
-    x = round2(_finite(amount, f"{event_type} amount"))
+    x = round2(finite(amount, f"{event_type} amount"))
     if x <= 0:
         raise ValueError(f"{event_type}: amount must be positive ({amount})")
     payload = {"trader_id": trader_id, "amount": str(x), "currency": SEK}

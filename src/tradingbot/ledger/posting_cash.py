@@ -17,45 +17,17 @@ from typing import Any
 from tradingbot.ledger.posting import (
     SEK,
     AccountKey,
+    EntryDraft,
     EventDraft,
     Leg,
     Posting,
-    _finite,
     build_entry,
+    merge_legs,
+    positive_amount,
+    rate_for,
     round2,
+    rounded_amount,
 )
-
-
-def _rate(currency: str, fx_rate_sek: Decimal | None, what: str) -> Decimal:
-    """Validated SEK rate for `currency` (1 for SEK)."""
-    if currency == SEK:
-        if fx_rate_sek is not None and (not fx_rate_sek.is_finite() or fx_rate_sek != 1):
-            raise ValueError(f"{what}: SEK takes no fx rate or 1 ({fx_rate_sek})")
-        return Decimal(1)
-    if fx_rate_sek is None:
-        raise ValueError(f"{what}: no fx rate given for {currency}")
-    if not fx_rate_sek.is_finite() or fx_rate_sek <= 0:
-        raise ValueError(f"{what}: fx rate for {currency} must be positive ({fx_rate_sek})")
-    return fx_rate_sek
-
-
-def _amount(value: Decimal, what: str) -> Decimal:
-    return round2(_finite(value, what))
-
-
-def _positive(value: Decimal, what: str) -> Decimal:
-    x = _amount(value, what)
-    if x <= 0:
-        raise ValueError(f"{what} must be positive ({value})")
-    return x
-
-
-def _merge(legs: list[Leg]) -> list[Leg]:
-    """One leg per account, in order of first appearance; legs that cancel out are dropped."""
-    totals: dict[AccountKey, Decimal] = {}
-    for leg in legs:
-        totals[leg.account] = totals.get(leg.account, Decimal(0)) + leg.amount
-    return [Leg(acc, amt) for acc, amt in totals.items() if amt != 0]
 
 
 def _pair(
@@ -92,8 +64,8 @@ def post_commission(
     broker_id: str | None = None,
 ) -> Posting:
     """Standalone commission: commissions(C) +X, cash(C) -X."""
-    x = _positive(amount, "commission amount")
-    rate = _rate(currency, fx_rate_sek, "commission")
+    x = positive_amount(amount, "commission amount")
+    rate = rate_for(currency, fx_rate_sek, "commission")
     desc = f"Commission {x} {currency}"
     return _pair(
         "commission", "commissions", trader_id, x, currency, rate, day, source, broker_id, desc
@@ -113,8 +85,8 @@ def post_side_cost(
     """Side cost (data, LLM API, ...): side_costs(C) +X, cash(C) -X; `label` names the cost."""
     if not label.strip():
         raise ValueError("side cost needs a label")
-    x = _positive(amount, "side cost amount")
-    rate = _rate(currency, fx_rate_sek, "side cost")
+    x = positive_amount(amount, "side cost amount")
+    rate = rate_for(currency, fx_rate_sek, "side cost")
     desc = f"Side cost {label}: {x} {currency}"
     extra = {"label": label}
     return _pair(
@@ -136,10 +108,10 @@ def post_withholding_tax(
 
     A negative amount is a refund (reclaim) and gives the same lines with opposite signs.
     """
-    x = _amount(amount, "withholding tax amount")
+    x = rounded_amount(amount, "withholding tax amount")
     if x == 0:
         raise ValueError(f"withholding tax amount must be non-zero ({amount})")
-    rate = _rate(currency, fx_rate_sek, "withholding tax")
+    rate = rate_for(currency, fx_rate_sek, "withholding tax")
     desc = f"Withholding tax {x} {currency} instrument {instrument_id}"
     extra = {"instrument_id": instrument_id}
     return _pair(
@@ -172,11 +144,11 @@ def post_dividend(
 
     The withholding line is left out when W is zero; 0 <= W < G after rounding.
     """
-    g = _positive(gross, "dividend gross")
-    w = _amount(withholding, "dividend withholding")
+    g = positive_amount(gross, "dividend gross")
+    w = rounded_amount(withholding, "dividend withholding")
     if not 0 <= w < g:
         raise ValueError(f"dividend withholding {w} must be >= 0 and below gross {g}")
-    rate = _rate(currency, fx_rate_sek, "dividend")
+    rate = rate_for(currency, fx_rate_sek, "dividend")
     legs = [Leg(AccountKey(trader_id, "dividends", currency), -g)]
     if w:
         legs.append(Leg(AccountKey(trader_id, "withholding_tax", currency), w))
@@ -201,6 +173,59 @@ def _executed_rate(sell: Decimal, buy: Decimal) -> Decimal:
     return ctx.divide(sell, buy).quantize(Decimal("1E-10"), context=ctx)
 
 
+def fx_conversion_entry(
+    *,
+    trader_id: str,
+    sell_amount: Decimal,
+    sell_currency: str,
+    buy_amount: Decimal,
+    buy_currency: str,
+    rates: Mapping[str, Decimal],
+    day: date,
+    fee_sek: Decimal | None = None,
+) -> tuple[EntryDraft, dict[str, Any]]:
+    """The conversion entry and its payload; shared by `post_fx_conversion` and fills."""
+    if sell_currency == buy_currency:
+        raise ValueError(
+            f"fx conversion needs two currencies, got the same currency {sell_currency}"
+        )
+    a = positive_amount(sell_amount, "fx sell amount")
+    b = positive_amount(buy_amount, "fx buy amount")
+    r_x = rate_for(sell_currency, rates.get(sell_currency), "fx conversion")
+    r_y = rate_for(buy_currency, rates.get(buy_currency), "fx conversion")
+    d = round2(a * r_x) - round2(b * r_y)
+
+    def key(kind: str, ccy: str) -> AccountKey:
+        return AccountKey(trader_id, kind, ccy)
+
+    # When d == 0 the fx_result and fx_exchange(SEK) legs are zero and `merge_legs` drops them.
+    legs = [
+        Leg(key("cash", sell_currency), -a),
+        Leg(key("fx_exchange", sell_currency), a),
+        Leg(key("fx_exchange", buy_currency), -b),
+        Leg(key("cash", buy_currency), b),
+        Leg(key("fx_result", SEK), d),
+        Leg(key("fx_exchange", SEK), -d),
+    ]
+    used = {sell_currency: r_x, buy_currency: r_y}
+    payload: dict[str, Any] = {
+        "trader_id": trader_id,
+        "sell_amount": str(a),
+        "sell_currency": sell_currency,
+        "buy_amount": str(b),
+        "buy_currency": buy_currency,
+        "executed_rate_sell_per_buy": str(_executed_rate(a, b)),
+        "rates": {c: str(r) for c, r in used.items() if c != SEK},
+        "fx_result_sek": str(d),
+    }
+    if fee_sek is not None:
+        f = positive_amount(fee_sek, "fx fee")
+        legs += [Leg(key("fx_costs", SEK), f), Leg(key("cash", SEK), -f)]
+        payload["fee_sek"] = str(f)
+    desc = f"FX {a} {sell_currency} -> {b} {buy_currency}"
+    return build_entry(day, desc, merge_legs(legs), used), payload
+
+
 def post_fx_conversion(
     trader_id: str,
     sell_amount: Decimal,
@@ -223,43 +248,14 @@ def post_fx_conversion(
     The fx_exchange accounts then net to zero in SEK; fx_result (debit = loss)
     holds the executed-vs-fixing difference.
     """
-    if sell_currency == buy_currency:
-        raise ValueError(
-            f"fx conversion needs two currencies, got the same currency {sell_currency}"
-        )
-    a = _positive(sell_amount, "fx sell amount")
-    b = _positive(buy_amount, "fx buy amount")
-    r_x = _rate(sell_currency, rates.get(sell_currency), "fx conversion")
-    r_y = _rate(buy_currency, rates.get(buy_currency), "fx conversion")
-    d = round2(a * r_x) - round2(b * r_y)
-
-    def key(kind: str, ccy: str) -> AccountKey:
-        return AccountKey(trader_id, kind, ccy)
-
-    # When d == 0 the fx_result and fx_exchange(SEK) legs are zero and `_merge` drops them.
-    legs = [
-        Leg(key("cash", sell_currency), -a),
-        Leg(key("fx_exchange", sell_currency), a),
-        Leg(key("fx_exchange", buy_currency), -b),
-        Leg(key("cash", buy_currency), b),
-        Leg(key("fx_result", SEK), d),
-        Leg(key("fx_exchange", SEK), -d),
-    ]
-    used = {sell_currency: r_x, buy_currency: r_y}
-    payload: dict[str, Any] = {
-        "trader_id": trader_id,
-        "sell_amount": str(a),
-        "sell_currency": sell_currency,
-        "buy_amount": str(b),
-        "buy_currency": buy_currency,
-        "executed_rate_sell_per_buy": str(_executed_rate(a, b)),
-        "rates": {c: str(r) for c, r in used.items() if c != SEK},
-        "fx_result_sek": str(d),
-    }
-    if fee_sek is not None:
-        f = _positive(fee_sek, "fx fee")
-        legs += [Leg(key("fx_costs", SEK), f), Leg(key("cash", SEK), -f)]
-        payload["fee_sek"] = str(f)
-    desc = f"FX {a} {sell_currency} -> {b} {buy_currency}"
-    entry = build_entry(day, desc, _merge(legs), used)
+    entry, payload = fx_conversion_entry(
+        trader_id=trader_id,
+        sell_amount=sell_amount,
+        sell_currency=sell_currency,
+        buy_amount=buy_amount,
+        buy_currency=buy_currency,
+        rates=rates,
+        day=day,
+        fee_sek=fee_sek,
+    )
     return Posting(EventDraft("fx_conversion", day, source, payload, broker_id), (entry,))
