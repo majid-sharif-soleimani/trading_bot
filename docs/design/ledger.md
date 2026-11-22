@@ -7,6 +7,8 @@
 - All amounts use `Decimal`, never `float`.
 - Every foreign-currency amount is stored in both its original currency and SEK, at that day's rate.
 
+The ledger needs PostgreSQL 15 or later (`NULLS NOT DISTINCT`); the project runs 18.
+
 ### Events
 
 Deposit, withdrawal, order, fill, commission, FX conversion, dividend, foreign withholding tax, split or reverse split, and side costs (data, LLM API).
@@ -22,6 +24,25 @@ Deposit, withdrawal, order, fill, commission, FX conversion, dividend, foreign w
 - Dividends
 - Withholding tax
 - Allocated capital
+- FX exchange (`fx_exchange`, per currency; clearing account for conversions)
+- FX result (`fx_result`; executed rate versus fixing)
+- Rounding (`rounding`; SEK per-line rounding residue)
+
+The kinds and event types are closed lists frozen in migration 0003; a new one needs a new migration.
+
+### Posting and balance rules
+
+Amounts are signed (debit > 0, credit < 0), `Numeric(20,2)` in the account's own currency plus the SEK value at that day's rate. Broker values with more decimals are rounded HALF_UP to the minor unit by the poster (rule fixed in T3.2); the database never rounds.
+
+Enforced in Postgres, checked at commit:
+
+- Every entry has at least two lines.
+- Each non-SEK currency nets to zero on its own and uses one `fx_rate_sek` per entry.
+- The SEK total is zero. SEK is the numeraire, so SEK lines are covered by the total and a `rounding` line absorbs per-line rounding residue.
+- A bare EUR/SEK pair is therefore rejected. Conversions go through `fx_exchange`. Example, 100 EUR to SEK at 11.00: cash EUR -100, fx_exchange EUR +100, fx_exchange SEK -1100, cash SEK +1100.
+- Lines may only be added in the transaction that created the entry. Create entries in the top-level transaction: SQLAlchemy `begin_nested()` (a savepoint) around an entry makes its lines fail.
+
+Position accounts hold cost basis in `amount` (instrument currency) and the share count in `quantity`. Quantity is required on position lines and forbidden elsewhere. Amount and quantity share a sign. A zero amount is allowed only on position lines with a non-zero quantity (splits).
 
 ### Main tables
 
