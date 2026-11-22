@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 2 — Backtest
-- **Current task:** T2.1
+- **Current task:** T2.2
 - **Last updated:** 2026-11-22
 
 ## Phase status
@@ -16,7 +16,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 |---|---|---|---|
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
 | 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
-| 2 Backtest | In progress | 0/7 | — |
+| 2 Backtest | In progress | 1/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
@@ -49,6 +49,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-22 | T2.1 Strategy contract | `strategies/base.py`: `Strategy` protocol (caller passes `as_of == market.as_of`), `MarketSnapshot` (drops bars after as_of at construction, immutable tuples, order/uniqueness checked on the full input, `has_bar_on` raises for future days, no FX), `PositionsView` (long only, Decimal), `TargetPortfolio` (Decimal weights in [0,1], exact sum <= 1 with Inexact trapped, unhashable). Tests prove future data is unreachable. eng-reviewer APPROVE; finance-reviewer REJECT (inexact 28-digit weight sum, e.g. 7 x 1/7 accepted) then APPROVE in round 2. Deferred: redundant localcontext in `cash_weight`, linear `has_bar_on` scan, toy test strategy doubles as harness. | this commit |
 | 2026-11-22 | Phase 1 gate | PASS by finance-reviewer, no blocking findings; 7 minor findings deferred and 8 items for Phase 2 (FX D-1 timing, missing bars, dividends, raw vs adj prices, snapshot date, benchmark start, selection bias, FX fallback); see results/phase-1-gate.md. | this commit |
 | 2026-11-22 | T1.6 Initial universe | `config/universe.yaml` (5 UCITS ETFs incl. benchmark flag, 4 XSTO large caps), each ISIN/MIC/currency checked against issuer or exchange pages and Yahoo. Sync: filler-bar drop, `history_start` cut, adj_close noise tolerance, exactly-one-benchmark validation. 46 remaining quality exceptions explained in `results/phase-1-data-exceptions.md`. Second sync writes and deletes 0; 186 tests pass against Postgres. finance-reviewer REJECT then APPROVE (round 2) and APPROVE (round 3, after owner swapped ATCO-A for HM-B); eng-reviewer APPROVE on the sync change. Owner approved the list. Deferred: state the spin-off check in the universe header; Xetra Oct-3 calendar question; IBKR symbol mapping (INVE.B form). | 14e5b24 |
 | 2026-11-21 | T1.5 Data sync and quality | `tradingbot data sync` / `data quality` (typer): universe loader (validates via Instrument, rejects duplicates/unknown keys), price upsert quantized to 8 dp with IS DISTINCT FROM and inserted vs revised counts, FX incremental, dedupe + 1000-row chunks (also in store_fx_rates), per-instrument commit and failure isolation, CLI exit codes. Quality report (Markdown, `reports/`): gaps, extra bars, non-positive/invalid bars, adj jumps >25%, unmatched raw jumps (possible split), staleness, FX gaps >7 days. Second sync writes 0 rows (DB test). eng-reviewer APPROVE; minor fixes applied in one round (broad per-item catch, tracebacks, ISIN clash message). Deferred: DB-backed tests for build_report stale/extra/FX gap, CLI test against a real empty DB. Docs update landed in a follow-up commit. | 5abb36b |

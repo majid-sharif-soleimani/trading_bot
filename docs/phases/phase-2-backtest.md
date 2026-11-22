@@ -8,7 +8,7 @@ Legend: review `E` = eng-reviewer, `F` = finance-reviewer. Model `S` = Sonnet, `
 
 ## Tasks
 
-- [ ] **T2.1 Strategy contract** — `Strategy` protocol, `MarketSnapshot` that only exposes data up to `as_of`, `TargetPortfolio` validation (long only, sum ≤ 1). Done when: a test proves future data is unreachable. Review: F+E · Model: S
+- [x] **T2.1 Strategy contract** — `Strategy` protocol, `MarketSnapshot` that only exposes data up to `as_of`, `TargetPortfolio` validation (long only, sum ≤ 1). Done when: a test proves future data is unreachable. Review: F+E · Model: S
 - [ ] **T2.2 First strategies** — buy and hold, trend (moving average), momentum; parameters from config. Done when: unit tests on synthetic series give the expected weights. Review: F+E · Model: S
 - [ ] **T2.3 Cost model** — commission (percent and minimum), FX conversion, slippage; all configurable. Done when: golden tests written with `finance-reviewer` pass. Review: F+E · Model: O
 - [ ] **T2.4 Simulator and engine** — `SimBroker` and a day-by-day engine: schedule, next-open fills, cash per currency, FX. Done when: a hand-checked 3-month scenario matches exactly. Review: F+E · Model: O
