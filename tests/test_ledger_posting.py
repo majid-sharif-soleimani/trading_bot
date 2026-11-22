@@ -169,6 +169,15 @@ def test_rounding_line_never_absorbs_sek_imbalance() -> None:
         build_entry(DAY, "x", legs, {"USD": D("10.123")})
 
 
+def test_validate_rejects_sek_imbalance_hidden_in_rounding_line() -> None:
+    eur = (
+        LineDraft(acc("cash", "EUR"), D("1"), D(11), D("11")),
+        LineDraft(acc("fx_exchange", "EUR"), D("-1"), D(11), D("-11")),
+    )
+    with pytest.raises(ValueError, match=r"non-rounding SEK lines sum to -0\.01"):
+        EntryDraft(DAY, "x", (*eur, sek("rounding", "0.01"), sek("cash", "-0.01")))
+
+
 def test_rejects_entry_spanning_traders() -> None:
     other = LineDraft(AccountKey("t2", "allocated_capital", "SEK"), D(-1), D(1), D(-1))
     with pytest.raises(ValueError, match="several traders"):

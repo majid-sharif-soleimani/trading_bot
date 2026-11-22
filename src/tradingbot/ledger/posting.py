@@ -2,6 +2,8 @@
 
 Every draft is validated against the rules the database enforces (docs/design/ledger.md), so a
 draft that constructs is accepted by the T3.1 guards. Amounts are signed: debit > 0.
+One rule is stricter than the database and enforced in code only: non-rounding SEK lines must
+net to zero by themselves (the database checks only the SEK total).
 """
 
 from collections.abc import Mapping, Sequence
@@ -154,6 +156,12 @@ def validate_entry(entry: EntryDraft) -> None:
     total_sek = sum((line.amount_sek for line in entry.lines), Decimal(0))
     if total_sek != 0:
         raise ValueError(f"{where}: SEK total is {total_sek}, not zero")
+    plain_sek = sum(
+        (ln.amount for ln in entry.lines if ln.currency == SEK and ln.account.kind != "rounding"),
+        Decimal(0),
+    )
+    if plain_sek != 0:
+        raise ValueError(f"{where}: non-rounding SEK lines sum to {plain_sek}, not zero")
 
 
 def build_entry(

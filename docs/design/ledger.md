@@ -49,8 +49,14 @@ Position accounts hold cost basis in `amount` (instrument currency) and the shar
 `tradingbot.ledger.posting` turns events into validated drafts (no DB, no clock); `tradingbot.ledger.writer` stores them in the caller's top-level transaction and creates accounts on first use.
 
 - An entry belongs to one trader.
-- Rounding: every amount is rounded HALF_UP to 0.01, and `amount_sek` = round2(amount × rate) exactly, with one rate per currency per entry. SEK lines must sum to zero by themselves. Only the rounding of foreign lines' SEK values may leave a residue, at most 0.005 per non-SEK line. It goes to one `rounding` SEK line, which is left out when the residue is zero.
+- Rounding: every amount is rounded HALF_UP to 0.01, and `amount_sek` = round2(amount × rate) exactly, with one rate per currency per entry. SEK lines must sum to zero by themselves. Only the rounding of foreign lines' SEK values may leave a residue, at most 0.005 per non-SEK line. It goes to one `rounding` SEK line, which is left out when the residue is zero. The rule that non-rounding SEK lines net to zero is enforced in code only; the database checks the SEK total.
 - Deposit (SEK): cash +X, allocated_capital −X. Withdrawal: the reverse.
+- Foreign-currency postings below use the day's SEK fixing for that currency; SEK needs none. Inputs must be finite. They live in `tradingbot.ledger.posting_cash`. Replayable and broker sources must pass `broker_id`, because the unique index covers non-null ids only.
+- Commission (standalone): commissions(C) +X, cash(C) −X, with X > 0. Fill commissions are booked with the fill.
+- Side cost (data, LLM API and so on): side_costs(C) +X, cash(C) −X, with X > 0. A label names the cost.
+- Dividend (instrument currency): dividends −G, withholding_tax +W, cash +(G − W), with G > 0 and 0 ≤ W < G. The withholding line is left out when W = 0.
+- Withholding tax reported on its own: withholding_tax +X, cash −X. A negative X is a refund (reclaim). A refund booked at a different fixing than the charge leaves the SEK difference in withholding_tax at historical SEK.
+- FX conversion, A of X for B of Y: cash(X) −A, fx_exchange(X) +A, fx_exchange(Y) −B, cash(Y) +B. With d = round2(A × rX) − round2(B × rY) (rSEK = 1), it adds fx_result(SEK) +d and fx_exchange(SEK) −d, both left out when d = 0. An optional SEK fee adds fx_costs +F, cash(SEK) −F. Legs on the same account merge into one line. The fx_exchange accounts then net to zero in SEK, and fx_result holds the executed-vs-fixing difference (debit = loss).
 - Reversal: every line negated with its original rate and `amount_sek`. The new entry sets `reverses_entry_id` and has `event_id` NULL (there is no reversal event type). The reason goes in the required description. An entry can be reversed once; reversing a reversal reinstates the original.
 
 ### Main tables

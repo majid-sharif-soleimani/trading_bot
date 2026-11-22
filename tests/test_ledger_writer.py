@@ -18,6 +18,7 @@ from tradingbot.ledger.posting import (
     post_withdrawal,
     reverse,
 )
+from tradingbot.ledger.posting_cash import post_dividend, post_fx_conversion
 from tradingbot.ledger.tables import AccountRow, EventRow, JournalEntryRow
 from tradingbot.ledger.writer import load_entry, post, post_reversal
 
@@ -63,6 +64,19 @@ def test_rounding_entry_round_trip(ledger: Engine) -> None:
     with Session(ledger) as s:
         assert load_entry(s, ids.entry_ids[0]) == entries[0]
         assert s.get_one(EventRow, ids.event_id).payload == {"amount": "100.37"}
+
+
+def test_dividend_and_fx_conversion_round_trip(ledger: Engine) -> None:
+    div = post_dividend("t1", 42, D("15.355"), D("2.304"), "USD", D("11.2347"), DAY, "ibkr")
+    rates = {"EUR": D("11.2345"), "USD": D("10.3812")}
+    fx = post_fx_conversion("t1", D("1000"), "EUR", D("1083.47"), "USD", rates, DAY, "ibkr")
+    with Session(ledger) as s, s.begin():
+        div_ids = post(s, "paper", *div)
+        fx_ids = post(s, "paper", *fx)
+    with Session(ledger) as s:
+        assert load_entry(s, div_ids.entry_ids[0]) == div.entries[0]
+        assert load_entry(s, fx_ids.entry_ids[0]) == fx.entries[0]
+        assert s.get_one(EventRow, fx_ids.event_id).payload["rates"]["USD"] == "10.3812"
 
 
 def test_reversal_passes_guards(ledger: Engine) -> None:
