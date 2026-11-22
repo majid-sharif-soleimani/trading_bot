@@ -1,0 +1,21 @@
+# Backtest cost model (src/tradingbot/backtest/costs.py).
+# ASSUMPTIONS, to be confirmed against IBKR's ISK fee schedule before relying on
+# backtest results. Rates are fractions (0.0005 = 0.05 %); minimums are in the
+# rule's currency; max_rate caps commission as a fraction of notional and
+# overrides the minimum.
+# Not modelled yet: tiered exchange and clearing fees, UK stamp duty, French FTT.
+costs:
+  commission:
+    XSTO: {currency: SEK, rate: 0.0005, minimum: 10.00, max_rate: 0.01}
+    XETR: {currency: EUR, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XAMS: {currency: EUR, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XPAR: {currency: EUR, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XLON: {currency: GBP, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XSWX: {currency: CHF, rate: 0.0005, minimum: 10.00, max_rate: 0.01}
+  slippage:
+    default_bps: 10
+    per_mic: {}
+  fx:
+    # Fee for converting trade currency to or from SEK.
+    rate: 0.00002
+    minimum_sek: 20.00

@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 2 — Backtest
-- **Current task:** T2.3
+- **Current task:** T2.4
 - **Last updated:** 2026-11-22
 
 ## Phase status
@@ -16,7 +16,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 |---|---|---|---|
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
 | 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
-| 2 Backtest | In progress | 2/7 | — |
+| 2 Backtest | In progress | 3/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
@@ -35,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-22 | Costs in `config/costs.yaml` (assumed IBKR-like defaults: 0.05% commission, min 10 SEK / 3 EUR / 3 GBP / 10 CHF, cap 1% of notional; slippage 10 bps; FX fee 0.002%, min 20 SEK), to confirm against the IBKR ISK schedule. A fill at the open of D uses the FX fixing for D; decisions use D-1 | Exact ISK fees still an open question (risks.md); fixing published after the decision time (T2.3) |
 | 2026-11-22 | Universe approved by owner: EUNL (benchmark, MSCI World), XMEU, XACT Sverige, IS3N, XGLE; stocks INVE-B, VOLV-B, HM-B, SEB-A. ATCO-A replaced by HM-B (Yahoo adj_close misses ~7% of redemption cash). Sync drops zero-volume bars on non-trading days; per-instrument `history_start` (XMEU 2009-01-02, VOLV-B 2008-01-02); adj_close revisions below 1e-5 relative ignored | Owner decisions; Yahoo data defects found in review (T1.6) |
 | 2026-11-21 | Sync refetches full price history per instrument (adj_close is fetch-date dependent) and upserts only changed rows; FX incremental with 10-day overlap; universe from `config/universe.yaml` with `source_symbol` kept in config only; CLI via `typer` 0.29.2 | Idempotent re-runs, revisions visible, no vendor detail in the schema (T1.5) |
 | 2026-11-21 | Calendars via `exchange_calendars` 4.13.2 keyed by MIC (XSTO, XETR, XLON, XAMS, XPAR, XSWX); session times in UTC; fixed start 2005-01-01, rolling end ~1 year ahead; pandas/numpy pinned as transitive deps | Maintained holiday and early-close rules; UTC is unambiguous across DST (T1.4) |
@@ -49,6 +50,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-22 | T2.3 Cost model | `backtest/costs.py`: pure `fill_costs` (keyword-only args) -> frozen `FillCosts`; commission min(max(rate·N, min), max_rate·N) per MIC in trade currency with optional `default_commission`; adverse slippage bps, fill price unrounded; FX fee max(rate·SEK amount, min) in SEK on N ± commission; each component rounded to 0.01 HALF_UP; SEK trade needs fx 1; SELL with no proceeds raises. Strict pydantic Decimal config from `config/costs.yaml` via public `decimal_yaml_loader`. 14 golden cases defined by finance-reviewer pass. finance-reviewer and eng-reviewer APPROVE; minor fixes applied in one round. Deferred: shared strict-Decimal type, GBX vs GBP quotes for XLON (T2.4 data layer), exchange/clearing fees, stamp duty and FTT (per-MIC buy tax later). | this commit |
 | 2026-11-22 | T2.2 First strategies | `strategies/`: `buy_and_hold` (equal weight or fixed config weights, max 6 dp), `trend` (1/N slot while last adj_close > SMA of `window`=200 bars), `momentum` (top `top_n` by adj_close return over `lookback`=126 bars, optional `skip`, ties by symbol, start <= 0 ineligible); equal slots 1/N rounded down to 6 dp, residual cash; strict pydantic params; dict registry `build_strategy(name, params, universe)`; debug log for skipped symbols; windows count bars. finance-reviewer and eng-reviewer APPROVE; minor fixes applied in one round. For T2.4: trade buy_and_hold once only (no periodic rebalance); engine enforces no trade on stale/missing bars. | this commit |
 | 2026-11-22 | T2.1 Strategy contract | `strategies/base.py`: `Strategy` protocol (caller passes `as_of == market.as_of`), `MarketSnapshot` (drops bars after as_of at construction, immutable tuples, order/uniqueness checked on the full input, `has_bar_on` raises for future days, no FX), `PositionsView` (long only, Decimal), `TargetPortfolio` (Decimal weights in [0,1], exact sum <= 1 with Inexact trapped, unhashable). Tests prove future data is unreachable. eng-reviewer APPROVE; finance-reviewer REJECT (inexact 28-digit weight sum, e.g. 7 x 1/7 accepted) then APPROVE in round 2. Deferred: redundant localcontext in `cash_weight`, linear `has_bar_on` scan, toy test strategy doubles as harness. | this commit |
 | 2026-11-22 | Phase 1 gate | PASS by finance-reviewer, no blocking findings; 7 minor findings deferred and 8 items for Phase 2 (FX D-1 timing, missing bars, dividends, raw vs adj prices, snapshot date, benchmark start, selection bias, FX fallback); see results/phase-1-gate.md. | this commit |

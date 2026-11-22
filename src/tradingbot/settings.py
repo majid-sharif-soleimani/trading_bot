@@ -129,7 +129,7 @@ class TradersFile(BaseModel):
         return self
 
 
-def _decimal_loader() -> type[yaml.SafeLoader]:
+def decimal_yaml_loader() -> type[yaml.SafeLoader]:
     """SafeLoader that parses YAML floats as Decimal from their source text."""
 
     class _Loader(yaml.SafeLoader):
@@ -147,5 +147,5 @@ def _decimal_loader() -> type[yaml.SafeLoader]:
 def load_traders(path: Path) -> TradersFile:
     """Load and validate a traders YAML file; floats are parsed as exact Decimals."""
     with path.open(encoding="utf-8") as fh:
-        data = yaml.load(fh, Loader=_decimal_loader())
+        data = yaml.load(fh, Loader=decimal_yaml_loader())
     return TradersFile.model_validate(data or {})
