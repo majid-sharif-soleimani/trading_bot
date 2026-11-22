@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 2 — Backtest
-- **Current task:** T2.4
+- **Current task:** T2.5
 - **Last updated:** 2026-11-22
 
 ## Phase status
@@ -16,7 +16,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 |---|---|---|---|
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
 | 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
-| 2 Backtest | In progress | 3/7 | — |
+| 2 Backtest | In progress | 4/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
@@ -50,6 +50,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-22 | T2.4 Simulator and engine | `backtest/engine.py` `run_backtest` (pure, in-memory): decision after close of D on `once/daily/weekly/monthly` schedule (last session of week/month plus first session), fill at next session's raw open via `fill_costs` with the fill-day FX fixing (fallback <= 7 days, logged); decisions see bars and FX only up to D (`FxTable.view`); sizing floor(w·V/(close·FX)) on raw prices, sells before buys, buys reduced to fit cash, cash per currency never negative; missing bar: carry last close, no trade, pending order deferred once-noted, cancelled by a new decision, `unfilled_at_end`. `sim_broker.py` (positions + cash per currency, raises on oversell, no-proceeds sell skipped). `corporate_actions.py`: dividends (credited on ex-date to holders at previous close, instrument currency, no withholding) and splits (pending orders rescaled, fraction cashed out, last close rescaled), derived from adj/raw factor. Hand-checked 3-month scenario (deferral, dividend, FX fallback, reduced buy, sell) matches exactly. finance-reviewer REJECT (pending orders not rescaled on split) then APPROVE in round 2; eng-reviewer APPROVE. Deferred: no-proceeds skip matches the costs.py error text (use an exception subclass); split test named for a buy checks a sell; O(n²) `fx.view`/snapshot rebuild per decision; Fraction snapping of split ratios; smoke-test `derive_corporate_actions` on a real stored series before Phase 2 runs; FillCosts-to-ledger mapping in Phase 3. | this commit |
 | 2026-11-22 | T2.3 Cost model | `backtest/costs.py`: pure `fill_costs` (keyword-only args) -> frozen `FillCosts`; commission min(max(rate·N, min), max_rate·N) per MIC in trade currency with optional `default_commission`; adverse slippage bps, fill price unrounded; FX fee max(rate·SEK amount, min) in SEK on N ± commission; each component rounded to 0.01 HALF_UP; SEK trade needs fx 1; SELL with no proceeds raises. Strict pydantic Decimal config from `config/costs.yaml` via public `decimal_yaml_loader`. 14 golden cases defined by finance-reviewer pass. finance-reviewer and eng-reviewer APPROVE; minor fixes applied in one round. Deferred: shared strict-Decimal type, GBX vs GBP quotes for XLON (T2.4 data layer), exchange/clearing fees, stamp duty and FTT (per-MIC buy tax later). | this commit |
 | 2026-11-22 | T2.2 First strategies | `strategies/`: `buy_and_hold` (equal weight or fixed config weights, max 6 dp), `trend` (1/N slot while last adj_close > SMA of `window`=200 bars), `momentum` (top `top_n` by adj_close return over `lookback`=126 bars, optional `skip`, ties by symbol, start <= 0 ineligible); equal slots 1/N rounded down to 6 dp, residual cash; strict pydantic params; dict registry `build_strategy(name, params, universe)`; debug log for skipped symbols; windows count bars. finance-reviewer and eng-reviewer APPROVE; minor fixes applied in one round. For T2.4: trade buy_and_hold once only (no periodic rebalance); engine enforces no trade on stale/missing bars. | this commit |
 | 2026-11-22 | T2.1 Strategy contract | `strategies/base.py`: `Strategy` protocol (caller passes `as_of == market.as_of`), `MarketSnapshot` (drops bars after as_of at construction, immutable tuples, order/uniqueness checked on the full input, `has_bar_on` raises for future days, no FX), `PositionsView` (long only, Decimal), `TargetPortfolio` (Decimal weights in [0,1], exact sum <= 1 with Inexact trapped, unhashable). Tests prove future data is unreachable. eng-reviewer APPROVE; finance-reviewer REJECT (inexact 28-digit weight sum, e.g. 7 x 1/7 accepted) then APPROVE in round 2. Deferred: redundant localcontext in `cash_weight`, linear `has_bar_on` scan, toy test strategy doubles as harness. | this commit |

@@ -14,6 +14,22 @@
 - Cost model: IBKR commission (percentage and minimum, configurable), FX conversion, and slippage.
 - Results are written to the same ledger, under a separate scenario.
 
+### Engine rules (T2.4: `backtest/engine.py`, `sim_broker.py`, `fx.py`, `corporate_actions.py`)
+
+- Pure and in memory: the caller passes strategy, instruments, bars, FX fixings (SEK per unit), the XSTO session list, dates, schedule, initial SEK cash, `CostConfig`, optional corporate actions and a `data_snapshot` label (stored on the result).
+- Schedule: `once | daily | weekly | monthly`. A decision is taken after the close of session D, orders fill at the raw open of the next session. Weekly and monthly decide on the last session of each ISO week or month; every schedule decides on the first session; never on the last. `once` decides only on the first.
+- No look-ahead: the strategy gets `MarketSnapshot(as_of=D)`; sizing uses an FX view limited to dates <= D. A fill uses the fixing for the fill day, else the latest earlier one (at most 7 days stale, otherwise an error; a fallback is logged at INFO).
+- Sizing: V = positions x raw close x FX + cash x FX at D. Target quantity = floor(weight x V / (close_D x FX_D)). Raw prices only; `adj_close` is for signals.
+- Fills: sells before buys, symbols sorted. A buy that exceeds cash is reduced to the largest whole quantity that fits (re-priced via `fill_costs`), or skipped. Cash is never negative in any currency.
+- Missing bars: carried forward in valuation, never traded. An order whose fill session has no bar is deferred to the next session with a bar; a new decision cancels all pending orders. No bar on the decision day: the position is kept as is.
+- Corporate actions: cash dividends are credited on the ex-date session to holders at the previous close (qty x amount, 0.01 HALF_UP) in the instrument currency. No withholding tax is modelled (ISK; accumulating EU ETFs). Splits scale the quantity before the open; a fractional remainder is cashed out at previous close / ratio. A dividend and a split on the same day: the dividend (per pre-split share) is paid first. `derive_corporate_actions` uses f = adj_close / close; r = f(D-1) / f(D): a split of ratio 1/r if r is near a typical ratio, else a dividend close(D-1) x (1 - r) rounded to 4 dp when r < 1; r > 1 that is not a split raises.
+- Pending orders sized in pre-split shares are scaled by the split ratio (floor; a zero-quantity order is dropped with a note), and the carried close is divided by the ratio. Oversells raise; a sell whose commission reaches the notional is skipped with a note; a deferral is noted once, orders pending at the end are noted `unfilled_at_end`.
+- Known ambiguity: a dividend of about 50 % of the price is indistinguishable from a 2:1 split in the factor and is classified as a split.
+- The engine owns pending orders; `SimBroker` owns only state (positions, cash).
+- `FillCosts` in the result will need a mapping layer to ledger events in Phase 3.
+- `derive_corporate_actions` must be smoke-tested on a real stored series before Phase 2 runs rely on it.
+- Result: equity curve (value in SEK at carried-forward closes, cash per currency, positions), fills, cash events, order notes (deferred, cancelled, reduced, skipped), decisions, `data_snapshot`.
+
 ### Guards against self-deception
 
 - Out-of-sample data: build on one period, test on a period never seen.
