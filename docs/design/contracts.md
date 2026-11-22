@@ -46,6 +46,14 @@ Trader settings live in `config/traders.yaml` and are validated at load by `trad
 - `id` matches `^[a-z0-9][a-z0-9_-]{0,31}$` (it is the ledger `trader_id`). The strategy must be registered and `params` must validate. The universe is non-empty with unique uppercase symbols; with `known_symbols` every symbol must be in it.
 - No database tables yet: `traders` and `allocations` tables come when the live run needs them.
 
+### Coordinator
+
+`coordinator/plan.py` and `coordinator/attribution.py` are pure (no database, broker or clock).
+
+- `plan_orders(traders, prices, fx)`: per trader and symbol `want = floor(w x budget_sek / (close x fx))` (28 digits), `delta = want - held`; a held symbol without a target weight has w = 0. `prices` are raw closes on the decision day; `fx` is SEK per unit keyed by symbol (SEK = 1). `prices` and `fx` must be the decision-day (close of D) values; fill-day values go only into `Execution`. A symbol without a price keeps its quantity and is reported in `Plan.skipped` (a symbol with zero weight and zero holding is not reported). Holdings must be whole shares, trader ids unique, budgets >= 0.
+- Deltas are netted per symbol into one `NetOrder` (quantity = |buys - sells|, none if they cancel); `crossed` = min(buys, sells). Net orders list sells before buys, symbols sorted.
+- `attribute(plan, executions)`: one `Execution` per symbol with trader orders (reference price = raw open at the fill session; executed quantity E between 0 and the net quantity; fill price, commission and FX fee of that one order). The small side trades fully and internally at the reference price with no costs. The large side receives crossed + E shares pro rata to its deltas, of which `crossed` is internal (pro rata again) and the rest is market. Commission and FX fee are split in cents pro rata to market shares. Every split uses largest remainder on integers, ties by trader id ascending, so all parts sum exactly. Internal buys = internal sells = crossed, and market quantities sum to E.
+
 ### Broker
 
 ```python
