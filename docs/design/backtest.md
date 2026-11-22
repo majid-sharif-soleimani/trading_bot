@@ -48,6 +48,15 @@
 - The benchmark is buy_and_hold `once` of the benchmark instrument on the same sessions, cash and cost config, so both curves start on the same date with the same cash.
 - The report shows run parameters, a metrics table (strategies plus benchmark, `n/a` for undefined values), SVG equity and drawdown charts, order-note counts by reason and the assumptions (no withholding tax, no external cash flows, benchmark includes costs, survivorship bias). Output is deterministic: no wall-clock timestamp, the cost config is shown by file name only.
 
+### Robustness tools (T2.7: `backtest/robustness.py`, `robustness_report.py`)
+
+- `tradingbot robustness [--strategy]... [--start] [--end] [--cash] [--split] [--train-years] [--test-years] [--universe] [--costs] [--out]` writes one HTML report (default `reports/robustness.html`) with four sections. Default strategies: trend and momentum; buy_and_hold appears only in the split and crisis sections. Exit codes as for `backtest`.
+- Every sub-run starts with fresh initial cash on its window start and warms up on stored history before it. The benchmark runs over exactly the same window, cash and costs.
+- Out-of-sample split: default split is the session at index `int(0.7 * n)` of the n sessions in the period. In-sample is the start to the last session before the split, out-of-sample is the split to the end. A split leaving either side empty is an error. Default parameters, strategies and benchmark.
+- Parameter sweep: default grids are trend window 150/180/200/220/250 and momentum lookback 63/126/189/252 x top_n 1/2. Each point runs on the in-sample window only; its out-of-sample metrics are shown beside it but never used to choose. A stability line gives min and max in-sample CAGR and Sharpe across the grid.
+- Walk-forward: calendar-year folds from the start (train 5 years, test 1 year, step = test length), clipped to sessions. Folds are anchored to `--start`, so a window runs from the start day to the day before the same calendar date (e.g. 3 January to 2 January). A final partial test fold is kept with at least 20 sessions, else dropped. The grid point with the highest train-window Sharpe (undefined ranks lowest, ties go to the first in grid order) runs on the test window; the test window never influences the choice. Chained out-of-sample return = product of (1 + test return) - 1, for strategy and benchmark; positions reset each fold, so buy-in costs are paid every fold. It covers only the test years after the first train block, so it is not comparable with full-period numbers.
+- Crisis periods (2008-01-01..2009-03-31, 2020-02-19..2020-04-30, 2022-01-01..2022-12-31): slices of the full-window equity curves, base = value on the last session before the period start, so the first day counts. Total return and max drawdown, strategy and benchmark. A period without a base session or ending after the last session is "not covered" (with the covered range if partial), never truncated.
+
 ### Guards against self-deception
 
 - Out-of-sample data: build on one period, test on a period never seen.

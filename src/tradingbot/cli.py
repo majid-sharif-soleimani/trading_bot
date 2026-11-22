@@ -11,10 +11,12 @@ import typer
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
-from tradingbot.backtest.costs import load_cost_config
+from tradingbot.backtest.costs import CostConfig, load_cost_config
 from tradingbot.backtest.engine import Schedule
-from tradingbot.backtest.inputs import load_inputs
+from tradingbot.backtest.inputs import BacktestInputs, load_inputs
 from tradingbot.backtest.report import render_report
+from tradingbot.backtest.robustness import run_robustness
+from tradingbot.backtest.robustness_report import render_robustness_report
 from tradingbot.backtest.run import BacktestRun, StrategySpec, run_all
 from tradingbot.data.quality import (
     DEFAULT_JUMP_THRESHOLD,
@@ -117,6 +119,7 @@ def quality(
 
 DEFAULT_BACKTEST_REPORT = Path("reports/backtest.html")
 DEFAULT_COSTS_PATH = Path("config/costs.yaml")
+DEFAULT_START = "2011-01-03"
 
 
 def _fail(message: str, code: int = 2) -> typer.Exit:
@@ -144,6 +147,38 @@ def _parse_params(raw: str | None) -> dict[str, Any]:
     return parsed
 
 
+def _load_run_inputs(
+    universe: Path, costs: Path, chosen: list[str] | None, end_day: date | None
+) -> tuple[BacktestInputs, str, CostConfig, date]:
+    """Load universe, costs and stored data; return the end day clamped to the stored data."""
+    try:
+        entries = load_universe(universe)
+        cost_config = load_cost_config(costs)
+    except (UniverseError, OSError, ValueError) as exc:
+        raise _fail(f"{type(exc).__name__}: {exc}") from None
+    benchmark = next((e.instrument.symbol for e in entries if e.benchmark), None)
+    if benchmark is None:
+        raise _fail("universe has no benchmark entry")
+    unknown = sorted(set(chosen or []) - {e.instrument.symbol for e in entries})
+    if unknown:
+        raise _fail(f"--symbols not in the universe: {', '.join(unknown)}")
+    try:
+        with _session_factory()() as session:
+            inputs = load_inputs(session, entries, end_day)
+    except SQLAlchemyError as exc:
+        raise _fail(f"database error while loading data: {type(exc).__name__}", 1) from None
+    except ValueError as exc:
+        raise _fail(str(exc), 1) from None
+    if end_day is None:
+        end_day = inputs.last_price_day
+    elif end_day > inputs.last_price_day:
+        log.warning(
+            "--end %s is after the last stored price day; using %s", end_day, inputs.last_price_day
+        )
+        end_day = inputs.last_price_day
+    return inputs, benchmark, cost_config, end_day
+
+
 def _echo_backtest(run: BacktestRun) -> None:
     def pct(x: Decimal | None) -> str:
         return "n/a" if x is None else f"{x * 100:.2f}%"
@@ -161,7 +196,7 @@ def backtest(
         typer.Option("--strategy", help=f"Strategy ({'|'.join(STRATEGY_NAMES)}); repeatable."),
     ] = None,
     start: Annotated[str, typer.Option("--start", help="First session (YYYY-MM-DD).")] = (
-        "2011-01-03"
+        DEFAULT_START
     ),
     end: Annotated[
         str | None, typer.Option("--end", help="Last session; default latest stored price day.")
@@ -205,40 +240,19 @@ def backtest(
         raise _fail("--start must not be after --end")
     chosen = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else None
     parsed = _parse_params(params)
+    inputs, benchmark, cost_config, end_day = _load_run_inputs(universe, costs, chosen, end_day)
+    log.info(
+        "backtest %s %s..%s cash=%s schedule=%s symbols=%s params=%s data_snapshot=%s",
+        names,
+        start_day,
+        end_day,
+        cash,
+        schedule,
+        chosen,
+        parsed,
+        inputs.data_snapshot,
+    )
     try:
-        entries = load_universe(universe)
-        cost_config = load_cost_config(costs)
-    except (UniverseError, OSError, ValueError) as exc:
-        raise _fail(f"{type(exc).__name__}: {exc}") from None
-    benchmark = next((e.instrument.symbol for e in entries if e.benchmark), None)
-    if benchmark is None:
-        raise _fail("universe has no benchmark entry")
-    unknown = sorted(set(chosen or []) - {e.instrument.symbol for e in entries})
-    if unknown:
-        raise _fail(f"--symbols not in the universe: {', '.join(unknown)}")
-    try:
-        with _session_factory()() as session:
-            inputs = load_inputs(session, entries, end_day)
-        if end_day is None:
-            end_day = inputs.last_price_day
-        elif end_day > inputs.last_price_day:
-            log.warning(
-                "--end %s is after the last stored price day; using %s",
-                end_day,
-                inputs.last_price_day,
-            )
-            end_day = inputs.last_price_day
-        log.info(
-            "backtest %s %s..%s cash=%s schedule=%s symbols=%s params=%s data_snapshot=%s",
-            names,
-            start_day,
-            end_day,
-            cash,
-            schedule,
-            chosen,
-            parsed,
-            inputs.data_snapshot,
-        )
         specs = [StrategySpec(n, parsed, sched, chosen) for n in names]
         run = run_all(
             inputs,
@@ -249,8 +263,6 @@ def backtest(
             cash=cash,
             cost_config=cost_config,
         )
-    except SQLAlchemyError as exc:
-        raise _fail(f"database error while loading data: {type(exc).__name__}", 1) from None
     except ValueError as exc:
         raise _fail(str(exc), 1) from None
     try:
@@ -259,4 +271,91 @@ def backtest(
     except OSError as exc:
         raise _fail(f"cannot write report {out}: {exc.strerror}", 1) from None
     _echo_backtest(run)
+    typer.echo(f"Report written to {out}")
+
+
+DEFAULT_ROBUSTNESS_REPORT = Path("reports/robustness.html")
+
+
+@app.command()
+def robustness(
+    strategy: Annotated[
+        list[str] | None,
+        typer.Option("--strategy", help=f"Strategy ({'|'.join(STRATEGY_NAMES)}); repeatable."),
+    ] = None,
+    start: Annotated[str, typer.Option("--start", help="First session (YYYY-MM-DD).")] = (
+        DEFAULT_START
+    ),
+    end: Annotated[
+        str | None, typer.Option("--end", help="Last session; default latest stored price day.")
+    ] = None,
+    cash: Annotated[Decimal, typer.Option("--cash", help="Initial cash in SEK.")] = Decimal(
+        "100000"
+    ),
+    split: Annotated[
+        str | None, typer.Option("--split", help="First out-of-sample session; default 70%.")
+    ] = None,
+    train_years: Annotated[
+        int, typer.Option("--train-years", help="Walk-forward train years.")
+    ] = 5,
+    test_years: Annotated[int, typer.Option("--test-years", help="Walk-forward test years.")] = 1,
+    universe: Annotated[Path, typer.Option("--universe", help="Universe YAML file.")] = (
+        DEFAULT_UNIVERSE_PATH
+    ),
+    costs: Annotated[Path, typer.Option("--costs", help="Cost config YAML.")] = DEFAULT_COSTS_PATH,
+    out: Annotated[Path, typer.Option("--out", help="HTML report path.")] = (
+        DEFAULT_ROBUSTNESS_REPORT
+    ),
+) -> None:
+    """Out-of-sample split, parameter sweep, walk-forward and crisis periods as an HTML report."""
+    names = strategy or ["trend", "momentum"]
+    bad = [n for n in names if n not in STRATEGY_NAMES]
+    if bad:
+        raise _fail(f"unknown strategy {bad[0]!r}; known: {', '.join(STRATEGY_NAMES)}")
+    if cash <= 0:
+        raise _fail("--cash must be positive")
+    if train_years < 1 or test_years < 1:
+        raise _fail("--train-years and --test-years must be at least 1")
+    start_day = _parse_day("--start", start)
+    end_day = _parse_day("--end", end) if end else None
+    split_day = _parse_day("--split", split) if split else None
+    if end_day is not None and start_day > end_day:
+        raise _fail("--start must not be after --end")
+    inputs, benchmark, cost_config, end_day = _load_run_inputs(universe, costs, None, end_day)
+    log.info(
+        "robustness %s %s..%s cash=%s split=%s train=%s test=%s data_snapshot=%s",
+        names,
+        start_day,
+        end_day,
+        cash,
+        split_day,
+        train_years,
+        test_years,
+        inputs.data_snapshot,
+    )
+    try:
+        res = run_robustness(
+            inputs,
+            names,
+            benchmark_symbol=benchmark,
+            start=start_day,
+            end=end_day,
+            cash=cash,
+            cost_config=cost_config,
+            split=split_day,
+            train_years=train_years,
+            test_years=test_years,
+        )
+    except ValueError as exc:
+        raise _fail(str(exc), 1) from None
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render_robustness_report(res, cost_file=costs.name), encoding="utf-8")
+    except OSError as exc:
+        raise _fail(f"cannot write report {out}: {exc.strerror}", 1) from None
+    sp = res.split
+    typer.echo(f"Out-of-sample split at {sp.split}: {len(sp.rows)} series compared")
+    typer.echo(f"Parameter sweep: {sum(len(s.points) for s in res.sweeps)} grid points")
+    typer.echo(f"Walk-forward: {sum(len(w.folds) for w in res.walk_forward)} folds")
+    typer.echo(f"Crisis periods: {sum(c.covered for c in res.crisis)} of {len(res.crisis)} covered")
     typer.echo(f"Report written to {out}")

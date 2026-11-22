@@ -58,21 +58,65 @@ def run_all(
     cost_config: CostConfig,
 ) -> BacktestRun:
     """Raise ValueError for unknown symbols or strategies, bad params or an empty period."""
-    known = {i.symbol for i in inputs.instruments}
-    if benchmark_symbol not in known:
+    _check_window(inputs, benchmark_symbol, start, end)
+    runs = [
+        run_series(
+            inputs,
+            spec,
+            benchmark_symbol=benchmark_symbol,
+            start=start,
+            end=end,
+            cash=cash,
+            cost_config=cost_config,
+        )
+        for spec in specs
+    ]
+    bench = run_benchmark(
+        inputs, benchmark_symbol, start=start, end=end, cash=cash, cost_config=cost_config
+    )
+    return BacktestRun(start, end, cash, inputs.data_snapshot, tuple(runs), bench)
+
+
+def _check_window(inputs: BacktestInputs, benchmark_symbol: str, start: date, end: date) -> None:
+    if benchmark_symbol not in {i.symbol for i in inputs.instruments}:
         raise ValueError(f"benchmark {benchmark_symbol!r} is not in the universe")
     if not any(start <= d <= end for d in inputs.sessions):
         raise ValueError(f"no trading sessions between {start} and {end}")
-    default_symbols = sorted(known - {benchmark_symbol})
+
+
+def run_series(
+    inputs: BacktestInputs,
+    spec: StrategySpec,
+    *,
+    benchmark_symbol: str,
+    start: date,
+    end: date,
+    cash: Decimal,
+    cost_config: CostConfig,
+) -> SeriesRun:
+    """One strategy over one window with fresh cash. Raise ValueError as `run_all` does."""
+    _check_window(inputs, benchmark_symbol, start, end)
+    default_symbols = sorted({i.symbol for i in inputs.instruments} - {benchmark_symbol})
+    sched = spec.schedule or DEFAULT_SCHEDULES.get(spec.name, Schedule.MONTHLY)
+    syms = sorted(spec.symbols) if spec.symbols is not None else default_symbols
     window = _Window(start, end, cash, cost_config)
-    runs = []
-    for spec in specs:
-        sched = spec.schedule or DEFAULT_SCHEDULES.get(spec.name, Schedule.MONTHLY)
-        syms = sorted(spec.symbols) if spec.symbols is not None else default_symbols
-        runs.append(_run_one(inputs, window, spec.name, spec.name, spec.params, sched, syms))
+    return _run_one(inputs, window, spec.name, spec.name, spec.params, sched, syms)
+
+
+def run_benchmark(
+    inputs: BacktestInputs,
+    benchmark_symbol: str,
+    *,
+    start: date,
+    end: date,
+    cash: Decimal,
+    cost_config: CostConfig,
+) -> SeriesRun:
+    """Buy and hold of the benchmark instrument over the same kind of window."""
+    _check_window(inputs, benchmark_symbol, start, end)
+    window = _Window(start, end, cash, cost_config)
     label = f"benchmark ({benchmark_symbol})"
-    bench = _run_one(inputs, window, label, "buy_and_hold", {}, Schedule.ONCE, [benchmark_symbol])
-    return BacktestRun(start, end, cash, inputs.data_snapshot, tuple(runs), bench)
+    return _run_one(inputs, window, label, "buy_and_hold", {}, Schedule.ONCE, [benchmark_symbol])
 
 
 @dataclass(frozen=True)

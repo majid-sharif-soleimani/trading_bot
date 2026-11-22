@@ -27,29 +27,29 @@ _ASSUMPTIONS = (
     "Survivorship bias: free data lacks delisted stocks, so stock results are optimistic.",
 )
 
-_CSS = (
+CSS = (
     "body{font-family:sans-serif;margin:2em;max-width:1000px}"
     "table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:2px 8px;text-align:right}"
     "th:first-child,td:first-child{text-align:left}.sw{display:inline-block;width:1em;height:1em}"
 )
 
 
-def _pct(x: Decimal | None) -> str:
+def pct(x: Decimal | None) -> str:
     return _NA if x is None else f"{x * 100:.2f}%"
 
 
-def _num(x: Decimal | None) -> str:
+def num(x: Decimal | None) -> str:
     return _NA if x is None else f"{x:.2f}"
 
 
-def _money(x: Decimal | None) -> str:
+def money(x: Decimal | None) -> str:
     return _NA if x is None else f"{x:,.2f}"
 
 
 def _drawdown(m: Metrics) -> str:
     if m.drawdown_peak_date is None:
         return _NA
-    return f"{_pct(m.max_drawdown)} ({m.drawdown_peak_date} to {m.drawdown_trough_date})"
+    return f"{pct(m.max_drawdown)} ({m.drawdown_peak_date} to {m.drawdown_trough_date})"
 
 
 def _recovery(m: Metrics) -> str:
@@ -61,23 +61,23 @@ def _recovery(m: Metrics) -> str:
 
 
 _ROWS: tuple[tuple[str, Callable[[Metrics], str]], ...] = (
-    ("End value (SEK)", lambda m: _money(m.end_value)),
-    ("Total return", lambda m: _pct(m.total_return)),
-    ("CAGR", lambda m: _pct(m.cagr)),
+    ("End value (SEK)", lambda m: money(m.end_value)),
+    ("Total return", lambda m: pct(m.total_return)),
+    ("CAGR", lambda m: pct(m.cagr)),
     ("Max drawdown (peak to trough)", _drawdown),
     ("Recovery after max drawdown", _recovery),
     ("Longest drawdown (sessions)", lambda m: str(m.longest_drawdown_sessions)),
-    ("Sharpe", lambda m: _num(m.sharpe)),
-    ("Sortino", lambda m: _num(m.sortino)),
-    ("Calmar", lambda m: _num(m.calmar)),
-    ("Profit factor", lambda m: _num(m.profit_factor)),
+    ("Sharpe", lambda m: num(m.sharpe)),
+    ("Sortino", lambda m: num(m.sortino)),
+    ("Calmar", lambda m: num(m.calmar)),
+    ("Profit factor", lambda m: num(m.profit_factor)),
     ("Trades", lambda m: str(m.n_trades)),
-    ("Turnover (per year)", lambda m: _pct(m.turnover)),
-    ("Commission (SEK)", lambda m: _money(m.commission_sek)),
-    ("Slippage (SEK)", lambda m: _money(m.slippage_sek)),
-    ("FX fee (SEK)", lambda m: _money(m.fx_fee_sek)),
-    ("Total costs (SEK)", lambda m: _money(m.total_costs_sek)),
-    ("Cost share of gross profit", lambda m: _pct(m.cost_share)),
+    ("Turnover (per year)", lambda m: pct(m.turnover)),
+    ("Commission (SEK)", lambda m: money(m.commission_sek)),
+    ("Slippage (SEK)", lambda m: money(m.slippage_sek)),
+    ("FX fee (SEK)", lambda m: money(m.fx_fee_sek)),
+    ("Total costs (SEK)", lambda m: money(m.total_costs_sek)),
+    ("Cost share of gross profit", lambda m: pct(m.cost_share)),
 )
 
 
@@ -92,16 +92,16 @@ def render_report(run: BacktestRun, *, cost_file: str) -> str:
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8"><title>Backtest report</title>',
-        f"<style>{_CSS}</style></head><body>",
+        f"<style>{CSS}</style></head><body>",
         "<h1>Backtest report</h1>",
         _header(run, cost_file),
         "<h2>Metrics</h2>",
         _metrics_table(series),
         "<h2>Equity (SEK)</h2>",
         _legend(series, colors),
-        _chart(curves, colors, "Equity curves in SEK", _money),
+        _chart(curves, colors, "Equity curves in SEK", money),
         "<h2>Drawdown</h2>",
-        _chart(drawdowns, colors, "Drawdown from running peak", _pct),
+        _chart(drawdowns, colors, "Drawdown from running peak", pct),
         "<h2>Order notes by reason</h2>",
         _notes_table(series),
         "<h2>Assumptions</h2>",
@@ -114,7 +114,7 @@ def render_report(run: BacktestRun, *, cost_file: str) -> str:
 def _header(run: BacktestRun, cost_file: str) -> str:
     rows = [
         ("Period", f"{run.start} to {run.end}"),
-        ("Initial cash", f"{_money(run.cash)} SEK"),
+        ("Initial cash", f"{money(run.cash)} SEK"),
         ("Cost config", cost_file),
         ("Data snapshot", run.data_snapshot),
     ]
