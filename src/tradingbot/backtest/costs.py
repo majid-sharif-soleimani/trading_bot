@@ -118,6 +118,10 @@ def load_cost_config(path: Path) -> CostConfig:
     return _CostsFile.model_validate(data or {}).costs
 
 
+class NoProceedsError(ValueError):
+    """A SELL whose commission reaches the notional: the fill would yield no proceeds."""
+
+
 class Side(Enum):
     BUY = "BUY"
     SELL = "SELL"
@@ -235,7 +239,7 @@ def fill_costs(
         commission = _round2(raw)
         converted = notional + sign * commission
     if converted <= 0:
-        raise ValueError(f"commission {commission} leaves no proceeds on notional {notional}")
+        raise NoProceedsError(f"commission {commission} leaves no proceeds on notional {notional}")
 
     if currency == _BASE:
         sek, fee = converted, _ZERO_CENT

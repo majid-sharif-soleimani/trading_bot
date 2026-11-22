@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import Literal
 
-from tradingbot.backtest.costs import CostConfig, FillCosts, Side, fill_costs
+from tradingbot.backtest.costs import CostConfig, FillCosts, NoProceedsError, Side, fill_costs
 from tradingbot.backtest.fx import BASE_CURRENCY
 from tradingbot.domain.market import Instrument
 
@@ -85,9 +85,7 @@ class SimBroker:
                 raise ValueError(f"oversell {symbol}: {qty} > {self.quantity(symbol)}")
             try:
                 costs = price(qty)
-            except ValueError as exc:  # commission reaches the notional
-                if "no proceeds" not in str(exc):
-                    raise
+            except NoProceedsError:  # commission reaches the notional
                 return FillOutcome(quantity, None, "no_proceeds")
         elif qty > 0 and not self._fits(price(qty)):
             lo, hi = 0, int(qty)  # cost is non-decreasing in quantity: binary search

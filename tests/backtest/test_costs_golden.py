@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from tradingbot.backtest.costs import (
     CostConfig,
     FillCosts,
+    NoProceedsError,
     Side,
     fill_costs,
     fx_conversion,
@@ -257,7 +258,7 @@ def test_fill_costs_is_unhashable_and_net_cash_read_only() -> None:
 def test_sell_with_commission_above_notional_raises() -> None:
     data = config_dict()
     data["commission"]["XSTO"]["minimum"] = "100.00"
-    with pytest.raises(ValueError, match="no proceeds"):
+    with pytest.raises(NoProceedsError, match="no proceeds"):
         fc(Side.SELL, 1, D("50.00"), "XSTO", "SEK", D(1), CostConfig.model_validate(data))
 
 
