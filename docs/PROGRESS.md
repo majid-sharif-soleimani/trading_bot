@@ -4,8 +4,8 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 
 ## Now
 
-- **Current phase:** 1 — Data
-- **Current task:** Phase 1 gate review
+- **Current phase:** 2 — Backtest
+- **Current task:** T2.1
 - **Last updated:** 2026-11-22
 
 ## Phase status
@@ -14,12 +14,9 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 
 | Phase | Status | Tasks done | Gate result |
 |---|---|---|---|
-| 2026-11-22 | T1.6 Initial universe | `config/universe.yaml` (5 UCITS ETFs incl. benchmark flag, 4 XSTO large caps), each ISIN/MIC/currency checked against issuer or exchange pages and Yahoo. Sync: filler-bar drop, `history_start` cut, adj_close noise tolerance, exactly-one-benchmark validation. 46 remaining quality exceptions explained in `results/phase-1-data-exceptions.md`. Second sync writes and deletes 0; 186 tests pass against Postgres. finance-reviewer REJECT then APPROVE (round 2) and APPROVE (round 3, after owner swapped ATCO-A for HM-B); eng-reviewer APPROVE on the sync change. Owner approved the list. Deferred: state the spin-off check in the universe header; Xetra Oct-3 calendar question; IBKR symbol mapping (INVE.B form). | this commit |
-| 2026-11-22 | Universe approved by owner: EUNL (benchmark, MSCI World), XMEU, XACT Sverige, IS3N, XGLE; stocks INVE-B, VOLV-B, HM-B, SEB-A. ATCO-A replaced by HM-B (Yahoo adj_close misses ~7% of redemption cash). Sync drops zero-volume bars on non-trading days; per-instrument `history_start` (XMEU 2009-01-02, VOLV-B 2008-01-02); adj_close revisions below 1e-5 relative ignored | Owner decisions; Yahoo data defects found in review (T1.6) |
-| 2026-11-21 | T1.5 Data sync and quality | `tradingbot data sync` / `data quality` (typer): universe loader (validates via Instrument, rejects duplicates/unknown keys), price upsert quantized to 8 dp with IS DISTINCT FROM and inserted vs revised counts, FX incremental, dedupe + 1000-row chunks (also in store_fx_rates), per-instrument commit and failure isolation, CLI exit codes. Quality report (Markdown, `reports/`): gaps, extra bars, non-positive/invalid bars, adj jumps >25%, unmatched raw jumps (possible split), staleness, FX gaps >7 days. Second sync writes 0 rows (DB test). eng-reviewer APPROVE; minor fixes applied in one round (broad per-item catch, tracebacks, ISIN clash message). Deferred: DB-backed tests for build_report stale/extra/FX gap, CLI test against a real empty DB. Docs update landed in a follow-up commit. | 5abb36b |
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
-| 1 Data | Gate review | 6/6 | — |
-| 2 Backtest | Not started | 0/7 | — |
+| 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
+| 2 Backtest | In progress | 0/7 | — |
 | 3 Ledger and risk | Not started | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
@@ -38,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-22 | Universe approved by owner: EUNL (benchmark, MSCI World), XMEU, XACT Sverige, IS3N, XGLE; stocks INVE-B, VOLV-B, HM-B, SEB-A. ATCO-A replaced by HM-B (Yahoo adj_close misses ~7% of redemption cash). Sync drops zero-volume bars on non-trading days; per-instrument `history_start` (XMEU 2009-01-02, VOLV-B 2008-01-02); adj_close revisions below 1e-5 relative ignored | Owner decisions; Yahoo data defects found in review (T1.6) |
 | 2026-11-21 | Sync refetches full price history per instrument (adj_close is fetch-date dependent) and upserts only changed rows; FX incremental with 10-day overlap; universe from `config/universe.yaml` with `source_symbol` kept in config only; CLI via `typer` 0.29.2 | Idempotent re-runs, revisions visible, no vendor detail in the schema (T1.5) |
 | 2026-11-21 | Calendars via `exchange_calendars` 4.13.2 keyed by MIC (XSTO, XETR, XLON, XAMS, XPAR, XSWX); session times in UTC; fixed start 2005-01-01, rolling end ~1 year ahead; pandas/numpy pinned as transitive deps | Maintained holiday and early-close rules; UTC is unambiguous across DST (T1.4) |
 | 2026-11-21 | FX source is the Riksbank SWEA API (SEKEURPMI, SEKUSDPMI; SEK per 1 unit); lookup uses the latest fixing on or before the day, max 7 days stale, inverse pair as 1/rate at 10 decimals | Official SEK fixing quoted directly, no EUR cross needed (T1.3) |
@@ -51,6 +49,9 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-22 | Phase 1 gate | PASS by finance-reviewer, no blocking findings; 7 minor findings deferred and 8 items for Phase 2 (FX D-1 timing, missing bars, dividends, raw vs adj prices, snapshot date, benchmark start, selection bias, FX fallback); see results/phase-1-gate.md. | this commit |
+| 2026-11-22 | T1.6 Initial universe | `config/universe.yaml` (5 UCITS ETFs incl. benchmark flag, 4 XSTO large caps), each ISIN/MIC/currency checked against issuer or exchange pages and Yahoo. Sync: filler-bar drop, `history_start` cut, adj_close noise tolerance, exactly-one-benchmark validation. 46 remaining quality exceptions explained in `results/phase-1-data-exceptions.md`. Second sync writes and deletes 0; 186 tests pass against Postgres. finance-reviewer REJECT then APPROVE (round 2) and APPROVE (round 3, after owner swapped ATCO-A for HM-B); eng-reviewer APPROVE on the sync change. Owner approved the list. Deferred: state the spin-off check in the universe header; Xetra Oct-3 calendar question; IBKR symbol mapping (INVE.B form). | 14e5b24 |
+| 2026-11-21 | T1.5 Data sync and quality | `tradingbot data sync` / `data quality` (typer): universe loader (validates via Instrument, rejects duplicates/unknown keys), price upsert quantized to 8 dp with IS DISTINCT FROM and inserted vs revised counts, FX incremental, dedupe + 1000-row chunks (also in store_fx_rates), per-instrument commit and failure isolation, CLI exit codes. Quality report (Markdown, `reports/`): gaps, extra bars, non-positive/invalid bars, adj jumps >25%, unmatched raw jumps (possible split), staleness, FX gaps >7 days. Second sync writes 0 rows (DB test). eng-reviewer APPROVE; minor fixes applied in one round (broad per-item catch, tracebacks, ISIN clash message). Deferred: DB-backed tests for build_report stale/extra/FX gap, CLI test against a real empty DB. Docs update landed in a follow-up commit. | 5abb36b |
 | 2026-11-21 | T1.4 Exchange calendars | `data/calendars.py` over exchange_calendars 4.13.2: `trading_days`, `is_trading_day`, `session_open`/`session_close` (UTC, early closes), strict `previous`/`next_trading_day`, `CalendarError` for unknown MIC, bad range, out of bounds or non-session. Tests checked against the library: Swedish holidays, XSTO vs XETR on Midsummer Eve, UK bank holidays, DST close shift, XSTO and XLON half days, all six MICs, year boundary. finance-reviewer and eng-reviewer APPROVE; minor fixes applied in one round (pins, narrow exceptions, fixed start, tests). Deferred: typed Protocol instead of Any for the calendar object; bump the pin yearly for one-off closures. | this commit |
 | 2026-11-21 | T1.3 FX rate source | `FxSource` protocol (shared `DataSourceError`), Riksbank SWEA adapter (Decimal parsing, malformed rows fail the call), `store_fx_rates` idempotent upsert (writes only on change, RETURNING count), `fx_rate` lookup (no look-ahead, 7-day staleness, inverse pair). Synthetic fixtures incl. Midsummer gap; DB tests pass on local test DB. finance-reviewer and eng-reviewer APPROVE; minor findings deferred: dedupe and chunk upsert batches, quantize before insert and log revised rates (T1.5); fixing published ~16:15 Stockholm, so decision-time callers must use D-1 (document before Phase 2); explicit rounding mode; reject negative max_stale_days; parse_constant for NaN; Easter gap and inverse look-ahead tests. | this commit |
 | 2026-11-21 | T1.2 Price source adapter | `PriceSource` protocol (daily_bars -> list[Bar]) and Yahoo chart-JSON adapter (stdlib urllib, injected fetch and clock): raw OHLC rebuilt by undoing all splits up to today, adj_close passed through, exchange-local dates, unfinished current-day bar dropped, bad rows skipped with warnings. Fixtures (AAPL 4:1 split real values, others synthetic). finance-reviewer and eng-reviewer APPROVE in round 2; minor findings deferred (full download from start to today on every call, consider caching; adj_close depends on fetch date, handle in T1.5 storage). | this commit |
