@@ -4,8 +4,8 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 
 ## Now
 
-- **Current phase:** 2 — Backtest
-- **Current task:** Phase 2 gate review
+- **Current phase:** 3 — Ledger and risk
+- **Current task:** T3.1
 - **Last updated:** 2026-11-22
 
 ## Phase status
@@ -16,8 +16,8 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 |---|---|---|---|
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
 | 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
-| 2 Backtest | Gate review | 7/7 | — |
-| 3 Ledger and risk | Not started | 0/7 | — |
+| 2 Backtest | Done | 7/7 | PASS ([review](results/phase-2-gate.md)) |
+| 3 Ledger and risk | In progress | 0/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
 | 6 Paper trading | Not started | 0/3 | — |
@@ -50,6 +50,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-22 | Phase 2 gate | PASS by finance-reviewer, no blocking findings; golden tests and 3-month scenario verified, no look-ahead, cost model complete (fee values still assumptions). 7 minor findings deferred and 8 items for Phase 3 (ledger mapping of FillCosts, ETF-only gate evidence, benchmark start and buy_and_hold first-bar fixes, 2008 not covered, confirm IBKR ISK fees, risk enforcement, SEB-A 2009, engine follow-ups); see results/phase-2-gate.md. | this commit |
 | 2026-11-22 | T2.7 Robustness tools | `tradingbot robustness` -> `reports/robustness.html` (pure `backtest/robustness.py`, `robustness_report.py`; `run_series`/`run_benchmark` in run.py; shared CLI input loading and `DEFAULT_START`). Four sections: OOS split (default 70% of sessions, disjoint windows, fresh cash), parameter sweep on IS with OOS shown (trend window 150-250; momentum lookback 63-252 x top_n 1-2), walk-forward (5y train / 1y test anchored to --start, best train Sharpe, chained OOS return with positions reset per fold), crisis breakdown (2008, 2020, 2022 sliced from the full run; uncovered periods flagged). Benchmark on the same window, cash and costs, cached per window. Real run 2011-01-03..2026-11-20 (~2 min): trend IS/OOS Sharpe 0.59/0.61, IS CAGR 4.7-5.7% across the grid; momentum unstable (IS CAGR 1.2-10.9%, OOS Sharpe 0.25); walk-forward chained 2016-2026: trend 59.9%, momentum 60.3%, benchmark 279.1%; 2008 not covered. finance-reviewer and eng-reviewer APPROVE; 11 minor fixes applied in one round. Deferred: `_check_window` rescans sessions per sub-run; no `--symbols` on `robustness`. | this commit |
 | 2026-11-22 | T2.6 Backtest CLI and report | `tradingbot backtest` (typer): `backtest/inputs.py` (only DB access: stored history up to end, SEK FX, XSTO sessions, `derive_corporate_actions` per instrument, deterministic `data_snapshot` incl. instrument definitions; end clamped to the last stored bar), `backtest/run.py` (pure: strategies plus benchmark as buy_and_hold once on the benchmark instrument, same sessions/cash/costs, `compute_metrics`), `backtest/report.py` (stdlib HTML, escaped, deterministic: run parameters, metrics table, SVG equity and drawdown charts, order-note counts, assumptions). Exit 2 for bad arguments, 1 for data/DB/write errors. Real run 2011-01-03..2026-11-20 (snapshot 2026-11-20, 100k SEK): CAGR buy_and_hold 9.24%, trend 5.72%, momentum 5.77%, benchmark 13.13%; first smoke run of `derive_corporate_actions` on real series raised nothing. eng-reviewer APPROVE; 7 minor fixes applied in one round. Deferred: buy_and_hold `once` never buys an instrument without a bar on the first session (IS3N from 2014); `--symbols`/`--schedule` apply to all selected strategies; `scripts/check.sh` needs `.venv/bin` on PATH; DB loader test not yet run against `tradingbot_test`. | this commit |
 | 2026-11-22 | T2.5 Metrics | `backtest/metrics.py`: `compute_metrics(result, initial_cash)` and `value_series_metrics(series)` (benchmark) through one path -> frozen `Metrics` (Decimal): CAGR (365.25), total return, max drawdown with peak/trough, recovery days/sessions and longest drawdown, Sharpe (252, sample stdev, rf param), Sortino (downside over all N), Calmar, day-based profit factor on SEK P&L, trade counts, annualised one-sided turnover (SEK via implied fill FX), costs in SEK per component, cost share = costs/(net profit + costs). Initial cash dated at the first session; no external cash flows assumed. Golden 8-session test (SEK buy, EUR sell) recomputed independently by finance-reviewer. finance-reviewer and eng-reviewer APPROVE; minor fixes applied in one round (strict benchmark dates, error context, FX guards, drawdown-episode test). Deferred: group fill-derived fields into a sub-dataclass and drop `fills=` from the benchmark path; consider dating V0 at the previous session; drawdown from V0 on the first session test. | this commit |
