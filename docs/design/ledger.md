@@ -44,6 +44,15 @@ Enforced in Postgres, checked at commit:
 
 Position accounts hold cost basis in `amount` (instrument currency) and the share count in `quantity`. Quantity is required on position lines and forbidden elsewhere. Amount and quantity share a sign. A zero amount is allowed only on position lines with a non-zero quantity (splits).
 
+### Posting rules
+
+`tradingbot.ledger.posting` turns events into validated drafts (no DB, no clock); `tradingbot.ledger.writer` stores them in the caller's top-level transaction and creates accounts on first use.
+
+- An entry belongs to one trader.
+- Rounding: every amount is rounded HALF_UP to 0.01, and `amount_sek` = round2(amount × rate) exactly, with one rate per currency per entry. SEK lines must sum to zero by themselves. Only the rounding of foreign lines' SEK values may leave a residue, at most 0.005 per non-SEK line. It goes to one `rounding` SEK line, which is left out when the residue is zero.
+- Deposit (SEK): cash +X, allocated_capital −X. Withdrawal: the reverse.
+- Reversal: every line negated with its original rate and `amount_sek`. The new entry sets `reverses_entry_id` and has `event_id` NULL (there is no reversal event type). The reason goes in the required description. An entry can be reversed once; reversing a reversal reinstates the original.
+
 ### Main tables
 
 | Table | Purpose |

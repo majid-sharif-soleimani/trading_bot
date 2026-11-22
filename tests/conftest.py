@@ -2,6 +2,8 @@ import os
 from collections.abc import Iterator
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import Engine, make_url
 
 from tradingbot.db import make_engine
@@ -27,3 +29,17 @@ def db_engine(test_database_url: str) -> Iterator[Engine]:
         yield engine
     finally:
         engine.dispose()
+
+
+@pytest.fixture
+def ledger(
+    db_engine: Engine, test_database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Engine]:
+    """Engine on the test database migrated to head; downgraded to base afterwards."""
+    monkeypatch.setenv("TRADINGBOT_DATABASE_URL", test_database_url)
+    cfg = Config("alembic.ini")
+    command.upgrade(cfg, "head")
+    try:
+        yield db_engine
+    finally:
+        command.downgrade(cfg, "base")

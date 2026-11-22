@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
@@ -18,19 +18,6 @@ D = Decimal
 
 def test_metadata_has_ledger_tables() -> None:
     assert {"accounts", "events", "journal_entries", "journal_lines"} <= set(Base.metadata.tables)
-
-
-@pytest.fixture
-def ledger(
-    db_engine: Engine, test_database_url: str, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Engine]:
-    monkeypatch.setenv("TRADINGBOT_DATABASE_URL", test_database_url)
-    cfg = Config("alembic.ini")
-    command.upgrade(cfg, "head")
-    try:
-        yield db_engine
-    finally:
-        command.downgrade(cfg, "base")
 
 
 def _scalar(conn: Connection, sql: str, **p: Any) -> Any:

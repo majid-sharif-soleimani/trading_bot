@@ -11,7 +11,10 @@ All tasks in this phase need both reviews.
 ## Tasks
 
 - [x] **T3.1 Ledger schema** — `accounts`, `events`, `journal_entries`, `journal_lines` with migration; invariants: every entry sums to zero, no update or delete. Done when: invariant tests pass, including a database-level guard. Review: F+E · Model: O
-- [ ] **T3.2 Posting rules** — fill, commission, FX conversion, dividend, withholding tax, deposit, withdrawal, side costs; SEK and original currency. Done when: golden entries pass for each event type. Review: F+E · Model: O
+- [~] **T3.2 Posting rules** — fill, commission, FX conversion, dividend, withholding tax, deposit, withdrawal, side costs; SEK and original currency. Done when: golden entries pass for each event type. Review: F+E · Model: O
+  - [x] T3.2a Core drafts, validation, rounding line, reversal, deposit/withdrawal, writer
+  - [ ] T3.2b Cash and FX events: commission, side cost, dividend with withholding, FX conversion with `fx_result`
+  - [ ] T3.2c Fills (average cost) with fill conversion and FX fee, splits with cash-in-lieu
 - [ ] **T3.3 Trader configuration** — load `traders.yaml` into `TraderConfig`, allocations over time. Done when: invalid configs are rejected with clear errors. Review: F+E · Model: S
 - [ ] **T3.4 Coordinator** — weights to quantities per trader, aggregation, netting, and attribution of netted fills back to each trader. Done when: netting and attribution tests pass. Review: F+E · Model: O
 - [ ] **T3.5 Risk manager** — rules 1 to 9 from `risk.md`, with `risk_log`. Done when: one test per rule, including an attempt to bypass each limit. Review: F+E · Model: O
