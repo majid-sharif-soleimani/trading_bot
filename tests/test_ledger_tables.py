@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from tradingbot.db import Base
 from tradingbot.ledger import tables as _tables  # noqa: F401
+from tradingbot.risk import tables as _risk_tables  # noqa: F401
 
 D = Decimal
 

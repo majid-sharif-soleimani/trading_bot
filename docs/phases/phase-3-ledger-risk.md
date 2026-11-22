@@ -17,9 +17,9 @@ All tasks in this phase need both reviews.
   - [x] T3.2c Fills (average cost) with fill conversion and FX fee, splits with cash-in-lieu
 - [x] **T3.3 Trader configuration** — load `traders.yaml` into `TraderConfig`, allocations over time. Done when: invalid configs are rejected with clear errors. Review: F+E · Model: S
 - [x] **T3.4 Coordinator** — weights to quantities per trader, aggregation, netting, and attribution of netted fills back to each trader. Done when: netting and attribution tests pass. Review: F+E · Model: O
-- [ ] **T3.5 Risk manager** — rules 1 to 9 from `risk.md`, with `risk_log`. Done when: one test per rule, including an attempt to bypass each limit. Review: F+E · Model: O
+- [x] **T3.5 Risk manager** — rules 1 to 9 from `risk.md`, with `risk_log`. Done when: one test per rule, including an attempt to bypass each limit. Review: F+E · Model: O
   - [x] T3.5a Pure rules 1-9 (`check_targets`, `check_orders`) and `config/risk.yaml`
-  - [ ] T3.5b `risk_log` table (migration 0004), immutable, and writer for `RiskDecision`
+  - [x] T3.5b `risk_log` table (migration 0004), immutable, and writer for `RiskDecision`
 - [ ] **T3.6 Multi-trader backtest** — engine runs all enabled traders through coordinator, risk and ledger; daily snapshots; per-trader metrics. Done when: ledger reconciles with simulator state every day of the backtest. Review: F+E · Model: O
 - [ ] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
 
