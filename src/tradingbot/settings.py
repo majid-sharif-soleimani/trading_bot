@@ -1,13 +1,10 @@
-"""Typed application settings and trader configuration."""
+"""Typed application settings."""
 
 import ipaddress
-from collections.abc import Callable
-from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
-import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic_settings import (
     BaseSettings,
     PydanticBaseSettingsSource,
@@ -98,54 +95,3 @@ def load_settings(path: Path, env_file: Path | None = None) -> AppSettings:
     if not path.is_file():
         raise FileNotFoundError(f"settings file not found: {path.name}")
     return _Loaded()
-
-
-class TraderConfig(BaseModel):
-    model_config = _STRICT
-    id: str = Field(min_length=1)
-    strategy: str
-    params: dict[str, Any] = dict()
-    universe: list[str]
-    schedule: Literal["daily", "weekly", "monthly"]
-    budget_share: Decimal = Field(gt=Decimal(0), le=Decimal(1))
-    approval: Literal["auto", "manual"]
-    account: str
-    enabled: bool
-
-
-class TradersFile(BaseModel):
-    model_config = _STRICT
-    traders: list[TraderConfig]
-
-    @model_validator(mode="after")
-    def _check(self) -> "TradersFile":
-        ids = [t.id for t in self.traders]
-        dupes = sorted({i for i in ids if ids.count(i) > 1})
-        if dupes:
-            raise ValueError(f"duplicate trader ids: {dupes}")
-        total = sum((t.budget_share for t in self.traders if t.enabled), Decimal(0))
-        if total > 1:
-            raise ValueError(f"budget_share of enabled traders sums to {total}, above 1")
-        return self
-
-
-def decimal_yaml_loader() -> type[yaml.SafeLoader]:
-    """SafeLoader that parses YAML floats as Decimal from their source text."""
-
-    class _Loader(yaml.SafeLoader):
-        pass
-
-    def construct(loader: yaml.SafeLoader, node: yaml.Node) -> Decimal:
-        assert isinstance(node, yaml.ScalarNode)
-        return Decimal(str(node.value).replace("_", ""))
-
-    construct_fn: Callable[[yaml.SafeLoader, yaml.Node], Decimal] = construct
-    _Loader.add_constructor("tag:yaml.org,2002:float", construct_fn)
-    return _Loader
-
-
-def load_traders(path: Path) -> TradersFile:
-    """Load and validate a traders YAML file; floats are parsed as exact Decimals."""
-    with path.open(encoding="utf-8") as fh:
-        data = yaml.load(fh, Loader=decimal_yaml_loader())
-    return TradersFile.model_validate(data or {})

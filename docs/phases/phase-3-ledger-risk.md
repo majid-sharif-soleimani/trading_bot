@@ -15,7 +15,7 @@ All tasks in this phase need both reviews.
   - [x] T3.2a Core drafts, validation, rounding line, reversal, deposit/withdrawal, writer
   - [x] T3.2b Cash and FX events: commission, side cost, dividend with withholding, FX conversion with `fx_result`
   - [x] T3.2c Fills (average cost) with fill conversion and FX fee, splits with cash-in-lieu
-- [ ] **T3.3 Trader configuration** — load `traders.yaml` into `TraderConfig`, allocations over time. Done when: invalid configs are rejected with clear errors. Review: F+E · Model: S
+- [x] **T3.3 Trader configuration** — load `traders.yaml` into `TraderConfig`, allocations over time. Done when: invalid configs are rejected with clear errors. Review: F+E · Model: S
 - [ ] **T3.4 Coordinator** — weights to quantities per trader, aggregation, netting, and attribution of netted fills back to each trader. Done when: netting and attribution tests pass. Review: F+E · Model: O
 - [ ] **T3.5 Risk manager** — rules 1 to 9 from `risk.md`, with `risk_log`. Done when: one test per rule, including an attempt to bypass each limit. Review: F+E · Model: O
 - [ ] **T3.6 Multi-trader backtest** — engine runs all enabled traders through coordinator, risk and ledger; daily snapshots; per-trader metrics. Done when: ledger reconciles with simulator state every day of the backtest. Review: F+E · Model: O

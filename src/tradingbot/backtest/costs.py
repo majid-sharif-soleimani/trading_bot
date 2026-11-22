@@ -22,7 +22,7 @@ from typing import Annotated, Any, NamedTuple
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from tradingbot.settings import decimal_yaml_loader
+from tradingbot.yamlio import decimal_yaml_loader
 
 _CENT = Decimal("0.01")
 _ZERO_CENT = Decimal("0.00")
@@ -101,10 +101,20 @@ class _CostsFile(BaseModel):
     costs: CostConfig
 
 
+class CostConfigError(ValueError):
+    """The cost config file could not be read or parsed; names only the basename."""
+
+
 def load_cost_config(path: Path) -> CostConfig:
     """Load the `costs:` section of a YAML file; YAML floats parse as exact Decimals."""
-    with path.open(encoding="utf-8") as fh:
-        data = yaml.load(fh, Loader=decimal_yaml_loader())
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise CostConfigError(f"{path.name}: cannot read file: {type(exc).__name__}") from None
+    try:
+        data = yaml.load(text, Loader=decimal_yaml_loader())
+    except yaml.YAMLError as exc:
+        raise CostConfigError(f"{path.name}: invalid YAML: {exc}") from None
     return _CostsFile.model_validate(data or {}).costs
 
 

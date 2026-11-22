@@ -9,7 +9,7 @@ traders: []
 #       top_n: 1
 #     universe: [EXAMPLE1, EXAMPLE2]
 #     schedule: weekly
-#     budget_share: 0.4
+#     budget_share: 0.4         # or: allocations: [{from: 2025-01-01, budget_share: 0.4}]
 #     approval: manual
 #     account: paper-account
 #     enabled: false

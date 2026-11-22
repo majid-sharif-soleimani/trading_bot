@@ -269,3 +269,15 @@ def test_default_commission_applies_to_unknown_mic() -> None:
     assert (c.converted_ccy, c.sek_equiv, c.fx_fee) == (D("1001.00"), D("10010.00"), D("20.00"))
     with pytest.raises(ValueError):
         fc(Side.BUY, 1, D("10"), "XNYS", "CAD", D("8"), CostConfig.model_validate(data))
+
+
+def test_load_cost_config_errors_name_only_basename(tmp_path: Path) -> None:
+    from tradingbot.backtest.costs import CostConfigError, load_cost_config
+
+    bad = tmp_path / "c.yaml"
+    bad.write_text("costs: [\n", encoding="utf-8")
+    for p in (bad, tmp_path / "missing.yaml"):
+        with pytest.raises(CostConfigError) as ei:
+            load_cost_config(p)
+        assert p.name in str(ei.value)
+        assert str(tmp_path) not in str(ei.value)

@@ -29,13 +29,22 @@ class TraderConfig(BaseModel):
     params: dict                  # strategy parameters
     universe: list[str]           # symbols
     schedule: Literal["daily", "weekly", "monthly"]
-    budget_share: Decimal         # share of total capital, e.g. 0.4
+    budget_share: Decimal | None  # share of total capital, e.g. 0.4, for all time
+    allocations: list[Allocation] | None  # [{from: date, budget_share: Decimal}], alternative
     approval: Literal["auto", "manual"]
     account: str                  # which broker account
     enabled: bool
 ```
 
-Trader settings live in a YAML file and are validated at startup.
+Trader settings live in `config/traders.yaml` and are validated at load by `traders/config.py` (`load_traders(path, known_symbols=None)`); any problem raises `TraderConfigError` naming the file, the trader and the field.
+
+- An empty file or `traders:` with no value is rejected; write `traders: []` for no traders.
+- Give exactly one of `budget_share` or `allocations`. Allocations have strictly ascending, unique `from` dates; a share is in [0, 1] with at most 6 decimal places (0 = paused from that date). `budget_share_on(trader, day)` returns the latest allocation with `from <= day`, 0 before the first one.
+- Sum rule: the shares of enabled traders must total at most 1 on every date where an enabled trader's allocation changes, and for all-time shares.
+- `day` is the decision date: the budget is the share times capital at the close of `day`, with fills at the next open. A share of 0 means the trader's target is all cash (its holdings are sold), not frozen. `TradersFile.traders_on(day)` returns all enabled traders with their share, including 0, in file order. Disabled traders are not run at all, so give a trader that holds positions a share-0 allocation before disabling it.
+- `TradersFile.active_on(day)` returns `(trader, share)` for enabled traders with share > 0, in file order.
+- `id` matches `^[a-z0-9][a-z0-9_-]{0,31}$` (it is the ledger `trader_id`). The strategy must be registered and `params` must validate. The universe is non-empty with unique uppercase symbols; with `known_symbols` every symbol must be in it.
+- No database tables yet: `traders` and `allocations` tables come when the live run needs them.
 
 ### Broker
 
