@@ -3,8 +3,9 @@ from types import MappingProxyType
 
 import pytest
 
-from tradingbot.backtest.costs import CostConfig, Side
+from tradingbot.backtest.costs import CostConfig
 from tradingbot.coordinator import NetOrder, Plan, TraderOrder
+from tradingbot.domain.side import Side
 from tradingbot.risk import (
     OrderCheck,
     RiskAction,
@@ -12,6 +13,7 @@ from tradingbot.risk import (
     RiskDecision,
     RiskRule,
     SystemStatus,
+    TargetCheck,
     TraderRiskInput,
     check_orders,
     check_targets,
@@ -21,6 +23,7 @@ CFG = RiskConfig(
     trader_max_drawdown=D("0.25"),
     system_max_drawdown=D("0.20"),
     max_symbol_weight=D(1),
+    max_symbol_capital_share=D(1),
     symbol_weight_caps={"CAP": D("0.25"), "INVE-B": D("0.25")},
     max_cost_share=D("0.005"),
 )
@@ -53,7 +56,12 @@ def status(**over: object) -> SystemStatus:
 def trader(
     tid: str, weights: dict[str, object], nav: str = "100", disabled: bool = False
 ) -> TraderRiskInput:
-    return TraderRiskInput(tid, weights, D(nav), D(100), disabled)  # type: ignore[arg-type]
+    return TraderRiskInput(tid, weights, D(nav), D(100), D(1000), disabled)  # type: ignore[arg-type]
+
+
+def targets(st: SystemStatus, ts: list[TraderRiskInput], cfg: RiskConfig = CFG) -> TargetCheck:
+    """Nothing held and ample capital, so the capital cap never binds."""
+    return check_targets(st, ts, cfg, held_sek={t.trader_id: {} for t in ts}, capital_sek=D(10**6))
 
 
 def plan(orders: list[tuple[str, str, int]], nets: list[tuple[str, Side, int]]) -> Plan:
@@ -93,7 +101,7 @@ BUY_AAA = plan([("a", "AAA", 20)], [("AAA", Side.BUY, 20)])
 
 def test_rule1_kill_switch_halts_both_stages() -> None:
     st = status(kill_switch=True)
-    tc = check_targets(st, [trader("a", {"AAA": D(1)})], CFG)
+    tc = targets(st, [trader("a", {"AAA": D(1)})])
     assert tc.halted and not tc.targets
     assert [d.rule for d in tc.decisions] == [RiskRule.KILL_SWITCH]
     # Calling check_orders directly cannot bypass it.
@@ -106,7 +114,7 @@ def test_rule1_kill_switch_halts_both_stages() -> None:
 @pytest.mark.parametrize("flag", ["reconciliation_ok", "data_complete", "broker_connected"])
 def test_rule2_single_failed_health_flag_halts(flag: str) -> None:
     st = status(**{flag: False})
-    for result in (check_targets(st, [], CFG), orders(BUY_AAA, st=st)):
+    for result in (targets(st, []), orders(BUY_AAA, st=st)):
         assert result.halted
         assert [(d.rule, d.details["flag"]) for d in result.decisions] == [
             (RiskRule.SYSTEM_HEALTH, flag)
@@ -115,14 +123,13 @@ def test_rule2_single_failed_health_flag_halts(flag: str) -> None:
 
 
 def test_rule3_trader_drawdown_at_limit_passes_past_limit_disables() -> None:
-    tc = check_targets(
+    tc = targets(
         status(),
         [
             trader("at", {"AAA": D("0.5")}, nav="75"),
             trader("past", {"AAA": D("0.5")}, nav="74.99"),
             trader("off", {"AAA": D(1), "": D(-1)}, disabled=True),  # full target, bad weights
         ],
-        CFG,
     )
     assert dict(tc.targets["at"].weights) == {"AAA": D("0.5")}
     assert dict(tc.targets["past"].weights) == {}
@@ -138,7 +145,7 @@ def test_rule3_trader_drawdown_at_limit_passes_past_limit_disables() -> None:
 
 def test_rule3_reported_even_when_halted() -> None:
     st = status(kill_switch=True)
-    tc = check_targets(st, [trader("past", {"AAA": D(1)}, nav="70"), trader("ok", {})], CFG)
+    tc = targets(st, [trader("past", {"AAA": D(1)}, nav="70"), trader("ok", {})])
     assert tc.halted and not tc.targets and tc.newly_disabled == frozenset({"past"})
     assert [(d.rule, d.trader_id) for d in tc.decisions] == [
         (RiskRule.KILL_SWITCH, None),
@@ -147,9 +154,9 @@ def test_rule3_reported_even_when_halted() -> None:
 
 
 def test_rule4_system_drawdown_at_limit_passes_past_limit_halts() -> None:
-    assert not check_targets(status(nav=D(80)), [], CFG).halted
+    assert not targets(status(nav=D(80)), []).halted
     st = status(nav=D("79.99"))
-    tc = check_targets(st, [trader("a", {"AAA": D(1)})], CFG)
+    tc = targets(st, [trader("a", {"AAA": D(1)})])
     oc = orders(BUY_AAA, st=st)
     for r in (tc, oc):
         assert r.halted
@@ -163,7 +170,7 @@ def test_rule4_system_drawdown_at_limit_passes_past_limit_halts() -> None:
 
 def test_rule5_trims_to_override_and_default_cap() -> None:
     cfg = CFG.model_copy(update={"max_symbol_weight": D("0.5")})
-    tc = check_targets(
+    tc = targets(
         status(), [trader("a", {"CAP": D("0.3"), "AAA": D("0.6"), "BBB": D("0.1"), "Z": D(0)})], cfg
     )
     assert dict(tc.targets["a"].weights) == {"CAP": D("0.25"), "AAA": D("0.5"), "BBB": D("0.1")}
@@ -187,7 +194,7 @@ def test_rule5_trims_to_override_and_default_cap() -> None:
     ],
 )
 def test_rule6_bad_weights_rejected_before_trimming(weights: dict[str, object], why: str) -> None:
-    tc = check_targets(status(), [trader("a", weights), trader("b", {"AAA": D(1)})], CFG)
+    tc = targets(status(), [trader("a", weights), trader("b", {"AAA": D(1)})])
     assert list(tc.targets) == ["b"]
     assert len(tc.decisions) == 1
     d = tc.decisions[0]
@@ -302,6 +309,19 @@ def test_rule8_order_size_cap() -> None:
     well_formed(oc.decisions)
 
 
+def test_rule8_rejected_sell_adds_alert() -> None:
+    sell = plan([("a", "AAA", -21)], [("AAA", Side.SELL, 21)])
+    oc = orders(sell, capital="4000", holdings={"a": {"AAA": D(21)}})
+    assert oc.dropped == sell.net_orders and oc.approved == ()
+    assert [(d.rule, d.action, d.symbol) for d in oc.decisions] == [
+        (RiskRule.ORDER_SIZE, RiskAction.REJECTED, "AAA"),
+        (RiskRule.ORDER_SIZE, RiskAction.ALERT, "AAA"),
+    ]
+    assert oc.decisions[0].details == oc.decisions[1].details
+    assert dict(oc.decisions[1].details) == {"notional_sek": "2100", "limit_sek": "2000"}
+    well_formed(oc.decisions)
+
+
 def test_rule9_blocked_symbol_already_sent_is_still_reconciled() -> None:
     p = plan([("a", "AAA", -5), ("b", "AAA", 10)], [("AAA", Side.BUY, 5)])
     oc = orders(p, holdings={"a": {"AAA": D(3)}}, sent=frozenset({"run1:AAA:BUY"}))
@@ -357,7 +377,7 @@ def test_input_validation() -> None:
     with pytest.raises(ValueError, match="capital_sek"):
         orders(BUY_AAA, capital="0")
     with pytest.raises(ValueError, match="unique"):
-        check_targets(status(), [trader("a", {}), trader("a", {})], CFG)
+        targets(status(), [trader("a", {}), trader("a", {})])
     with pytest.raises(ValueError, match="nav_peak"):
         status(nav=D(101))
     with pytest.raises(ValueError, match="finite"):

@@ -8,9 +8,10 @@ from tradingbot.risk import RiskConfig, RiskConfigError, load_risk_config
 ROOT = Path(__file__).resolve().parents[2]
 
 BASE = {
-    "trader_max_drawdown": "0.25",
-    "system_max_drawdown": "0.20",
+    "trader_max_drawdown": "0.20",
+    "system_max_drawdown": "0.15",
     "max_symbol_weight": "1.0",
+    "max_symbol_capital_share": "0.40",
     "max_cost_share": "0.005",
 }
 
@@ -33,9 +34,10 @@ def fails(path: Path, match: str) -> None:
 
 def test_real_file_loads() -> None:
     cfg = load_risk_config(ROOT / "config" / "risk.yaml")
-    assert cfg.trader_max_drawdown == D("0.25")
-    assert cfg.system_max_drawdown == D("0.20")
+    assert cfg.trader_max_drawdown == D("0.20")
+    assert cfg.system_max_drawdown == D("0.15")
     assert cfg.max_symbol_weight == D(1)
+    assert cfg.max_symbol_capital_share == D("0.40")
     assert cfg.symbol_weight_caps == {s: D("0.25") for s in ("INVE-B", "VOLV-B", "HM-B", "SEB-A")}
     assert cfg.max_cost_share == D("0.005")
     assert cfg.max_order_share == D("0.5")
@@ -57,6 +59,10 @@ def test_valid_file_and_default_order_share(tmp_path: Path) -> None:
         ("system_max_drawdown", "0", r"system_max_drawdown: must be within \(0, 1\]"),
         ("max_order_share", "-0.1", r"max_order_share: must be within \(0, 1\]"),
         ("max_cost_share", "0.0000001", "max_cost_share: must have at most 6 decimal places"),
+        ("max_symbol_capital_share", "-", "max_symbol_capital_share: Field required"),
+        ("max_symbol_capital_share", "0", r"max_symbol_capital_share: must be within \(0, 1\]"),
+        ("max_symbol_capital_share", "0.4000001", "max_symbol_capital_share: must have at most 6"),
+        ("max_symbol_capital_share", "true", "max_symbol_capital_share: use a decimal"),
         ("max_cost_share", "-", "max_cost_share: Field required"),
         ("surprise", "0.1", "surprise: Extra inputs are not permitted"),
     ],
@@ -71,6 +77,7 @@ def test_python_float_rejected() -> None:
             trader_max_drawdown=0.25,  # type: ignore[arg-type]
             system_max_drawdown=D("0.2"),
             max_symbol_weight=D(1),
+            max_symbol_capital_share=D("0.4"),
             max_cost_share=D("0.005"),
         )
 

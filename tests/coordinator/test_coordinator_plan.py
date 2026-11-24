@@ -2,8 +2,16 @@ from decimal import Decimal as D
 
 import pytest
 
-from tradingbot.backtest.costs import Side
-from tradingbot.coordinator import NetOrder, Plan, Skipped, TraderInput, plan_orders
+from tradingbot.coordinator import (
+    NetOrder,
+    Plan,
+    Skipped,
+    TraderInput,
+    TraderOrder,
+    net_orders,
+    plan_orders,
+)
+from tradingbot.domain.side import Side
 from tradingbot.strategies.base import TargetPortfolio
 
 
@@ -115,3 +123,36 @@ def test_plan_independent_of_input_order() -> None:
 def test_fx_validated_for_every_priced_symbol() -> None:
     with pytest.raises(ValueError, match="FX"):
         plan_orders([], PRICES, {"AAA": D(1)})
+
+
+def test_net_orders_nets_sorts_and_keeps_skipped() -> None:
+    os = [
+        TraderOrder("b", "AAA", D(10)),
+        TraderOrder("c", "EEE", D(-2)),
+        TraderOrder("a", "AAA", D(-4)),
+    ]
+    plan = net_orders(os, [Skipped("a", "ZZZ")])
+    assert plan.trader_orders == (os[2], os[0], os[1])
+    assert plan.net_orders == (NetOrder("EEE", Side.SELL, D(2)), NetOrder("AAA", Side.BUY, D(6)))
+    assert plan.crossed == {"AAA": D(4), "EEE": D(0)}
+    assert plan.skipped == (Skipped("a", "ZZZ"),)
+    assert net_orders([]) == Plan((), (), {}, ())
+
+
+def test_net_orders_rejects_duplicates() -> None:
+    ok = [TraderOrder("a", "AAA", D(1)), TraderOrder("a", "EEE", D(1))]
+    assert len(net_orders(ok).net_orders) == 2
+    with pytest.raises(ValueError, match="duplicate order of a in AAA"):
+        net_orders([*ok, TraderOrder("a", "AAA", D(-1))])
+
+
+@pytest.mark.parametrize("delta", [D(0), D("1.5"), D("NaN"), D("Infinity"), 1])
+def test_net_orders_rejects_bad_delta(delta: D) -> None:
+    with pytest.raises(ValueError, match="delta of a in AAA"):
+        net_orders([TraderOrder("a", "AAA", delta)])
+
+
+def test_plan_orders_uses_net_orders() -> None:
+    ts = [trader("a", "0", {}, {"AAA": "10", "ZZZ": "1"}), trader("b", "600", {"AAA": "1"})]
+    plan = plan_orders(ts, PRICES, FX)
+    assert net_orders(plan.trader_orders[::-1], plan.skipped) == plan

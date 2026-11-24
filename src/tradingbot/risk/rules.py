@@ -8,19 +8,24 @@ See `OrderCheck` for what the caller does with each kind of order outcome.
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
+from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from enum import Enum
 from types import MappingProxyType
 
-from tradingbot.backtest.costs import CostConfig, NoProceedsError, Side, fill_costs
+from tradingbot.backtest.costs import CostConfig, NoProceedsError, fill_costs
 from tradingbot.coordinator.plan import NetOrder, Plan
+from tradingbot.domain.side import Side
 from tradingbot.risk.config import SYMBOL_RE, RiskConfig
 from tradingbot.strategies.base import TargetPortfolio, _exact_sum
 
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _CENT = Decimal("0.01")
-_RATIO = Decimal("0.00000001")  # drawdowns and cost shares in details: 8 dp
+_RATIO = Decimal("0.00000001")  # drawdowns, cost shares and cap amounts in details: 8 dp
+_WEIGHT = Decimal("0.000001")  # weights scaled by the capital cap: 6 dp
+# Directed rounding for the capital cap: far more digits than any NAV, and never permissive.
+_UP = Context(prec=100, rounding=ROUND_CEILING)
+_DOWN = Context(prec=100, rounding=ROUND_FLOOR)
 _SEK = "SEK"
 
 
@@ -119,7 +124,12 @@ class SystemStatus:
 
 @dataclass(frozen=True)
 class TraderRiskInput:
-    """Raw weights (re-validated by rule 6) and the trader's performance index."""
+    """Raw weights (re-validated by rule 6) and the trader's performance index.
+
+    `nav` and `nav_peak` are the index. `nav_sek` is the unrounded account value in SEK,
+    the same budget the coordinator sizes with; `check_targets` validates it after the
+    halt rules.
+    """
 
     __hash__ = None  # type: ignore[assignment]  # holds a mapping
 
@@ -127,6 +137,7 @@ class TraderRiskInput:
     weights: Mapping[str, Decimal]
     nav: Decimal
     nav_peak: Decimal
+    nav_sek: Decimal
     disabled: bool = False  # tripped earlier; re-enabling is an owner action
 
     def __post_init__(self) -> None:
@@ -141,7 +152,8 @@ class TargetCheck:
     """Outcome of the target stage.
 
     While halted, rule 3 still runs so drawdown trips are recorded (`newly_disabled`
-    and DISABLED decisions), but rules 6 and 5 are not run and `targets` is empty.
+    and DISABLED decisions), but rules 6 and 5, including the capital cap, are not run
+    and `targets` is empty.
     """
 
     halted: bool
@@ -248,16 +260,108 @@ def _long_only_problem(weights: Mapping[str, object]) -> str | None:
     return None
 
 
+def _amount_sek(name: str, value: object) -> Decimal:
+    amount = _finite(name, value)
+    if amount < 0:
+        raise ValueError(f"{name} must be >= 0, got {amount}")
+    return amount
+
+
+def _validate_capital_inputs(
+    traders: Sequence[TraderRiskInput],
+    held_sek: Mapping[str, Mapping[str, Decimal]],
+    capital_sek: Decimal,
+) -> None:
+    if _finite("capital_sek", capital_sek) <= 0:
+        raise ValueError("capital_sek must be > 0")
+    for t in traders:
+        _amount_sek(f"nav_sek of {t.trader_id}", t.nav_sek)
+        if t.trader_id not in held_sek:
+            raise ValueError(f"held_sek has no entry for trader {t.trader_id}")
+    for tid, values in held_sek.items():
+        for symbol, value in values.items():
+            if not isinstance(symbol, str) or not re.fullmatch(SYMBOL_RE, symbol):
+                raise ValueError(f"held_sek of {tid}: invalid symbol {symbol!r}")
+            _amount_sek(f"held_sek of {tid} in {symbol}", value)
+
+
+def _capital_cap(
+    weights: dict[str, dict[str, Decimal]],
+    nav_sek: Mapping[str, Decimal],
+    held_sek: Mapping[str, Mapping[str, Decimal]],
+    capital_sek: Decimal,
+    config: RiskConfig,
+) -> list[RiskDecision]:
+    """Rule 5 on total capital: scales `weights` (trader -> symbol -> weight) in place.
+
+    Holdings of every trader without an entry in `weights` count as held.
+    """
+    out: list[RiskDecision] = []
+    limit = _DOWN.multiply(config.max_symbol_capital_share, capital_sek)
+    for symbol in sorted({sym for w in weights.values() for sym in w}):
+        held = planned = _ZERO
+        for tid, values in held_sek.items():
+            if tid not in weights:
+                held = _UP.add(held, values.get(symbol, _ZERO))
+        for tid, w in weights.items():
+            planned = _UP.fma(w.get(symbol, _ZERO), nav_sek[tid], planned)
+        if planned == 0 or _UP.add(held, planned) <= limit:
+            continue
+        # Log text rounds up, so it never contradicts the trim.
+        held_text, planned_text = (_s(_UP.quantize(v, _RATIO)) for v in (held, planned))
+        room = max(_ZERO, _DOWN.subtract(limit, held))
+        for tid, w in weights.items():
+            if symbol not in w:
+                continue
+            old = w.pop(symbol)
+            new = _DOWN.quantize(_DOWN.divide(_DOWN.multiply(old, room), planned), _WEIGHT)
+            if new > 0:
+                w[symbol] = new
+            reason = (
+                f"weight {_s(old)} scaled to {_s(new)}: held {held_text} + planned {planned_text} "
+                f"SEK above {_s(config.max_symbol_capital_share)} of capital = {_s(limit)}"
+            )
+            out.append(
+                _decide(
+                    RiskRule.SYMBOL_CAP,
+                    RiskAction.TRIMMED,
+                    reason,
+                    tid,
+                    symbol,
+                    weight=_s(old),
+                    scaled_weight=_s(new),
+                    held_sek=held_text,
+                    planned_sek=planned_text,
+                    limit_sek=_s(limit),
+                )
+            )
+    return out
+
+
 def check_targets(
-    status: SystemStatus, traders: Sequence[TraderRiskInput], config: RiskConfig
+    status: SystemStatus,
+    traders: Sequence[TraderRiskInput],
+    config: RiskConfig,
+    *,
+    held_sek: Mapping[str, Mapping[str, Decimal]],
+    capital_sek: Decimal,
 ) -> TargetCheck:
-    """Rules 1-6 on trader targets before sizing. Excluded traders keep their holdings."""
+    """Rules 1-6 on trader targets before sizing. Excluded traders keep their holdings.
+
+    `traders` are today's deciders. `held_sek` (trader -> symbol -> SEK value at the
+    decision-day carried close and FX) covers every trader that holds anything, deciding
+    or not, and has an entry (maybe empty) for each decider. Holdings of non-deciders and
+    of traders rejected here count as held in the capital cap; other deciders' holdings
+    are replaced by their target. SEK inputs are validated only after the halt check.
+    """
     ids = [t.trader_id for t in traders]
     if len(set(ids)) != len(ids):
         raise ValueError("trader ids must be unique")
     decisions = _halt_decisions(status, config)
     halted = bool(decisions)
-    targets: dict[str, TargetPortfolio] = {}
+    if not halted:
+        _validate_capital_inputs(traders, held_sek, capital_sek)
+    weights: dict[str, dict[str, Decimal]] = {}
     newly: set[str] = set()
     for t in traders:
         tid = t.trader_id
@@ -267,7 +371,7 @@ def check_targets(
             if not t.disabled:
                 newly.add(tid)
             if not halted:
-                targets[tid] = TargetPortfolio({})
+                weights[tid] = {}
             continue
         if halted:
             continue
@@ -295,7 +399,11 @@ def check_targets(
                 w = cap
             if w > 0:
                 kept[symbol] = w
-        targets[tid] = TargetPortfolio(kept)
+        weights[tid] = kept
+    if not halted:  # the SEK inputs are not validated while halted
+        navs = {t.trader_id: t.nav_sek for t in traders}
+        decisions += _capital_cap(weights, navs, held_sek, capital_sek, config)
+    targets = {tid: TargetPortfolio(w) for tid, w in weights.items()}
     return TargetCheck(halted, MappingProxyType(targets), frozenset(newly), tuple(decisions))
 
 
@@ -377,22 +485,29 @@ def _notional_sek(n: NetOrder, close: Decimal, rate: Decimal) -> Decimal:
 
 def _order_size(
     n: NetOrder, notional: Decimal, capital_sek: Decimal, config: RiskConfig
-) -> RiskDecision | None:
+) -> tuple[RiskDecision, ...]:
+    """Reject above the limit; a rejected SELL also alerts (an exit that does not happen)."""
     with localcontext(Context(prec=28)):
         limit = config.max_order_share * capital_sek
     if notional <= limit:
-        return None
+        return ()
     reason = (
         f"SEK notional {_s(notional)} above {_s(config.max_order_share)} of capital = {_s(limit)}"
     )
-    return _decide(
-        RiskRule.ORDER_SIZE,
-        RiskAction.REJECTED,
-        reason,
-        None,
-        n.symbol,
-        notional_sek=_s(notional),
-        limit_sek=_s(limit),
+    actions = [RiskAction.REJECTED]
+    if n.side is Side.SELL:
+        actions.append(RiskAction.ALERT)
+    return tuple(
+        _decide(
+            RiskRule.ORDER_SIZE,
+            action,
+            reason,
+            None,
+            n.symbol,
+            notional_sek=_s(notional),
+            limit_sek=_s(limit),
+        )
+        for action in actions
     )
 
 
@@ -516,8 +631,7 @@ def check_orders(
             continue
         close, rate = prices[sym], fx[sym]
         notional = _notional_sek(n, close, rate)
-        size = _order_size(n, notional, capital_sek, config)
-        found: tuple[RiskDecision, ...] = (size,) if size else ()
+        found = _order_size(n, notional, capital_sek, config)
         if not found:
             found = _cost_filter(n, close, rate, notional, instruments[sym], cost_config, config)
         if found:

@@ -40,8 +40,8 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from itertools import pairwise
 
-from tradingbot.backtest.costs import Side
 from tradingbot.backtest.engine import BacktestResult, Fill
+from tradingbot.domain.side import Side
 
 _CTX = Context(prec=50)
 _CENT = Decimal("0.01")

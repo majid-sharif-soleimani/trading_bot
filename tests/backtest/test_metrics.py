@@ -5,9 +5,10 @@ from decimal import Decimal
 
 import pytest
 
-from tradingbot.backtest.costs import FillCosts, Side
+from tradingbot.backtest.costs import FillCosts
 from tradingbot.backtest.engine import BacktestResult, EquityPoint, Fill
 from tradingbot.backtest.metrics import compute_metrics, value_series_metrics
+from tradingbot.domain.side import Side
 
 D = Decimal
 SESSIONS = [date(2024, 1, d) for d in (2, 3, 4, 5, 8, 9, 10, 11)]

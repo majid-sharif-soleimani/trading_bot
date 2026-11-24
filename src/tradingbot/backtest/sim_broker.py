@@ -9,9 +9,10 @@ from dataclasses import dataclass
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from typing import Literal
 
-from tradingbot.backtest.costs import CostConfig, FillCosts, NoProceedsError, Side, fill_costs
+from tradingbot.backtest.costs import CostConfig, FillCosts, NoProceedsError, fill_costs
 from tradingbot.backtest.fx import BASE_CURRENCY
 from tradingbot.domain.market import Instrument
+from tradingbot.domain.side import Side
 
 _CENT = Decimal("0.01")
 _ZERO = Decimal(0)

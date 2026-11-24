@@ -3,8 +3,8 @@ from decimal import Decimal as D
 import pytest
 from engine_helpers import AAA, BBB, cost_config
 
-from tradingbot.backtest.costs import Side
 from tradingbot.backtest.sim_broker import SimBroker
+from tradingbot.domain.side import Side
 
 
 def broker(cash: str = "100000") -> SimBroker:

@@ -7,6 +7,7 @@ from tradingbot.coordinator.plan import (
     Skipped,
     TraderInput,
     TraderOrder,
+    net_orders,
     plan_orders,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "TraderInput",
     "TraderOrder",
     "attribute",
+    "net_orders",
     "plan_orders",
 ]

@@ -14,7 +14,6 @@ No database, clock or broker access.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
-from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Any, NamedTuple
@@ -22,6 +21,7 @@ from typing import Annotated, Any, NamedTuple
 import yaml
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
+from tradingbot.domain.side import Side
 from tradingbot.yamlio import decimal_yaml_loader
 
 _CENT = Decimal("0.01")
@@ -120,11 +120,6 @@ def load_cost_config(path: Path) -> CostConfig:
 
 class NoProceedsError(ValueError):
     """A SELL whose commission reaches the notional: the fill would yield no proceeds."""
-
-
-class Side(Enum):
-    BUY = "BUY"
-    SELL = "SELL"
 
 
 class FxConversion(NamedTuple):

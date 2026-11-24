@@ -9,8 +9,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
-from tradingbot.backtest.costs import Side
 from tradingbot.coordinator.plan import Plan
+from tradingbot.domain.side import Side
 
 _ZERO = Decimal(0)
 _CENT = Decimal("0.01")

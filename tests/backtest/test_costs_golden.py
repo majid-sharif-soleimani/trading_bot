@@ -11,11 +11,11 @@ from tradingbot.backtest.costs import (
     CostConfig,
     FillCosts,
     NoProceedsError,
-    Side,
     fill_costs,
     fx_conversion,
     load_cost_config,
 )
+from tradingbot.domain.side import Side
 
 ROOT = Path(__file__).resolve().parents[2]
 SHIPPED = ROOT / "config" / "costs.yaml"

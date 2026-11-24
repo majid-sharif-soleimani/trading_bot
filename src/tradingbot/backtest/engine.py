@@ -15,10 +15,11 @@ from itertools import pairwise
 from types import MappingProxyType
 
 from tradingbot.backtest.corporate_actions import CorporateActions, Dividend, Split
-from tradingbot.backtest.costs import CostConfig, FillCosts, Side
+from tradingbot.backtest.costs import CostConfig, FillCosts
 from tradingbot.backtest.fx import FxTable
 from tradingbot.backtest.sim_broker import SimBroker
 from tradingbot.domain.market import Bar, FxRate, Instrument
+from tradingbot.domain.side import Side
 from tradingbot.strategies.base import MarketSnapshot, PositionsView, Strategy, TargetPortfolio
 
 log = logging.getLogger(__name__)

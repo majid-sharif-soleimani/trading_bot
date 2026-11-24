@@ -18,9 +18,9 @@ from decimal import Decimal as D
 from engine_helpers import AAA, BBB, bar, cost_config, fx_series, weekdays
 
 from tradingbot.backtest.corporate_actions import CorporateActions, Dividend
-from tradingbot.backtest.costs import Side
 from tradingbot.backtest.engine import BacktestResult, Schedule, run_backtest
 from tradingbot.domain.market import Bar
+from tradingbot.domain.side import Side
 from tradingbot.strategies.base import MarketSnapshot, PositionsView, TargetPortfolio
 
 SESSIONS = weekdays(date(2024, 1, 2), date(2024, 3, 28))

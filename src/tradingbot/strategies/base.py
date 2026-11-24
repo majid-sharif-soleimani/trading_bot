@@ -18,7 +18,7 @@ _ONE = Decimal(1)
 _ZERO = Decimal(0)
 
 
-def _check_symbol(symbol: object) -> None:
+def check_symbol(symbol: object) -> None:
     if not isinstance(symbol, str) or not symbol.strip():
         raise ValueError(f"symbol must be a non-empty str, got {symbol!r}")
 
@@ -89,7 +89,7 @@ class PositionsView:
 
     def __init__(self, quantities: Mapping[str, Decimal]) -> None:
         for symbol, qty in quantities.items():
-            _check_symbol(symbol)
+            check_symbol(symbol)
             if not isinstance(qty, Decimal) or not qty.is_finite() or qty < 0:
                 raise ValueError(f"quantity for {symbol} must be a finite Decimal >= 0")
         self._q: Mapping[str, Decimal] = MappingProxyType(dict(quantities))
@@ -115,7 +115,7 @@ class TargetPortfolio:
 
     def __post_init__(self) -> None:
         for symbol, w in self.weights.items():
-            _check_symbol(symbol)
+            check_symbol(symbol)
             if not isinstance(w, Decimal) or not w.is_finite():
                 raise ValueError(f"weight for {symbol} must be a finite Decimal")
             if w < 0 or w > _ONE:

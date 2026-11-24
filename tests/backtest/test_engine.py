@@ -5,7 +5,6 @@ import pytest
 from engine_helpers import AAA, BBB, bar, cost_config, fx_series, weekdays
 
 from tradingbot.backtest.corporate_actions import CorporateActions, Split
-from tradingbot.backtest.costs import Side
 from tradingbot.backtest.engine import (
     BacktestResult,
     NoteReason,
@@ -15,6 +14,7 @@ from tradingbot.backtest.engine import (
 )
 from tradingbot.backtest.fx import FxTable
 from tradingbot.domain.market import Bar, FxRate, Instrument
+from tradingbot.domain.side import Side
 from tradingbot.strategies.base import MarketSnapshot, PositionsView, TargetPortfolio
 
 DAYS = weekdays(date(2024, 1, 29), date(2024, 2, 9))  # Mon Jan 29 .. Fri Feb 9

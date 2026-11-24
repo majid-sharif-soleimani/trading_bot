@@ -1,13 +1,14 @@
 # Risk limits (src/tradingbot/risk, docs/design/risk.md).
 # ASSUMPTIONS the owner may change. All values are fractions in (0, 1].
 risk:
-  trader_max_drawdown: 0.25   # rule 3: trader disabled past this drawdown
-  system_max_drawdown: 0.20   # rule 4: everything halts past this drawdown
+  trader_max_drawdown: 0.20   # rule 3: trader disabled past this drawdown
+  system_max_drawdown: 0.15   # rule 4: everything halts past this drawdown
   max_symbol_weight: 1.0      # rule 5: default per-symbol weight cap
   symbol_weight_caps:         # rule 5: per-symbol overrides
     INVE-B: 0.25
     VOLV-B: 0.25
     HM-B: 0.25
     SEB-A: 0.25
+  max_symbol_capital_share: 0.40  # rule 5: one symbol across all traders vs total capital
   max_cost_share: 0.005       # rule 7: (commission + FX fee) / SEK notional
   max_order_share: 0.5        # rule 8: one order vs total capital

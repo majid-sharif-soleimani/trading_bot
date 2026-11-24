@@ -43,6 +43,7 @@ class RiskConfig(BaseModel):
     system_max_drawdown: Fraction
     max_symbol_weight: Fraction
     symbol_weight_caps: dict[Symbol, Fraction] = {}
+    max_symbol_capital_share: Fraction
     max_cost_share: Fraction
     max_order_share: Fraction = Decimal("0.5")
 

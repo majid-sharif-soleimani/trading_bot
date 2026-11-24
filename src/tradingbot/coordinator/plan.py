@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from decimal import ROUND_FLOOR, Context, Decimal, localcontext
 from types import MappingProxyType
 
-from tradingbot.backtest.costs import Side
-from tradingbot.strategies.base import TargetPortfolio, _check_symbol
+from tradingbot.domain.side import Side
+from tradingbot.strategies.base import TargetPortfolio, check_symbol
 
 _ZERO = Decimal(0)
 
@@ -41,7 +41,7 @@ class TraderInput:
             raise ValueError("trader_id must be a non-empty str")
         _check_money(f"budget_sek of {self.trader_id}", self.budget_sek, positive=False)
         for symbol, qty in self.holdings.items():
-            _check_symbol(symbol)
+            check_symbol(symbol)
             _check_money(f"holding {symbol} of {self.trader_id}", qty, positive=False)
             _check_integral(f"holding {symbol} of {self.trader_id}", qty)
         object.__setattr__(self, "holdings", MappingProxyType(dict(self.holdings)))
@@ -77,6 +77,42 @@ class Plan:
     skipped: tuple[Skipped, ...]
 
 
+def net_orders(trader_orders: Sequence[TraderOrder], skipped: Sequence[Skipped] = ()) -> Plan:
+    """Net per-trader orders into at most one order per symbol."""
+    seen: set[tuple[str, str]] = set()
+    for o in trader_orders:
+        name = f"delta of {o.trader_id} in {o.symbol}"
+        if (o.trader_id, o.symbol) in seen:
+            raise ValueError(f"duplicate order of {o.trader_id} in {o.symbol}")
+        seen.add((o.trader_id, o.symbol))
+        if not isinstance(o.delta, Decimal) or not o.delta.is_finite() or o.delta == 0:
+            raise ValueError(f"{name} must be a finite, nonzero Decimal, got {o.delta!r}")
+        _check_integral(name, o.delta)
+    orders = sorted(trader_orders, key=lambda o: (o.symbol, o.trader_id))
+
+    buys: dict[str, Decimal] = {}
+    sells: dict[str, Decimal] = {}
+    for o in orders:
+        side = buys if o.delta > 0 else sells
+        side[o.symbol] = side.get(o.symbol, _ZERO) + abs(o.delta)
+    net_sells: list[NetOrder] = []
+    net_buys: list[NetOrder] = []
+    crossed: dict[str, Decimal] = {}
+    for symbol in sorted(set(buys) | set(sells)):
+        b, s = buys.get(symbol, _ZERO), sells.get(symbol, _ZERO)
+        crossed[symbol] = min(b, s)
+        if b > s:
+            net_buys.append(NetOrder(symbol, Side.BUY, b - s))
+        elif s > b:
+            net_sells.append(NetOrder(symbol, Side.SELL, s - b))
+    return Plan(
+        tuple(orders),
+        tuple(net_sells + net_buys),
+        MappingProxyType(crossed),
+        tuple(skipped),
+    )
+
+
 def plan_orders(
     traders: Sequence[TraderInput],
     prices: Mapping[str, Decimal],
@@ -108,26 +144,4 @@ def plan_orders(
                 )
             if want != held:
                 orders.append(TraderOrder(t.trader_id, symbol, want - held))
-    orders.sort(key=lambda o: (o.symbol, o.trader_id))
-
-    buys: dict[str, Decimal] = {}
-    sells: dict[str, Decimal] = {}
-    for o in orders:
-        side = buys if o.delta > 0 else sells
-        side[o.symbol] = side.get(o.symbol, _ZERO) + abs(o.delta)
-    net_sells: list[NetOrder] = []
-    net_buys: list[NetOrder] = []
-    crossed: dict[str, Decimal] = {}
-    for symbol in sorted(set(buys) | set(sells)):
-        b, s = buys.get(symbol, _ZERO), sells.get(symbol, _ZERO)
-        crossed[symbol] = min(b, s)
-        if b > s:
-            net_buys.append(NetOrder(symbol, Side.BUY, b - s))
-        elif s > b:
-            net_sells.append(NetOrder(symbol, Side.SELL, s - b))
-    return Plan(
-        tuple(orders),
-        tuple(net_sells + net_buys),
-        MappingProxyType(crossed),
-        tuple(skipped),
-    )
+    return net_orders(orders, skipped)

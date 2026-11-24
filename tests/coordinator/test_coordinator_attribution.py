@@ -2,8 +2,8 @@ from decimal import Decimal as D
 
 import pytest
 
-from tradingbot.backtest.costs import Side
 from tradingbot.coordinator import Execution, Plan, TraderFill, TraderInput, attribute, plan_orders
+from tradingbot.domain.side import Side
 from tradingbot.strategies.base import TargetPortfolio
 
 PRICES = {"AAA": D("100"), "EEE": D("50")}
