@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 3 — Ledger and risk
-- **Current task:** T3.6g
+- **Current task:** T3.6c
 - **Last updated:** 2026-11-24
 
 ## Phase status
@@ -35,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-24 | `TargetCheck.system_trip` drives the rule 4 latch: set under rule 1, not rule 2; T4.6 replays missed closes (decision-maker, owner may override) | Trips neither lost nor latched on a bad NAV |
 | 2026-11-24 | SELL with net SEK <= 0 is no-proceeds in `fill_costs`; a pooled sale leaving any seller <= 0 SEK is no-proceeds in `fund()` (crosses stay, ALERT); zero-amount BUY/internal splits raise; circular funding collapse accepted, T3.6e reports funding shortfall with a 1% review trigger (decision-maker, owner may override) | Counterexamples found by T3.6b property tests |
 | 2026-11-24 | Rule 4 liquidates to cash then latches (was frozen); rules 1/2 stay no-orders; paper/live need broker-NAV confirmation and approval; new subtask T3.6g before T3.6c (decision-maker, owner may override) | Freezing leaves loss unbounded past the limit |
 | 2026-11-24 | The owner is not asked questions; `decision-maker` decides (incl. after failed gates). Real money, accounts, legal and irreversible outside actions go to Blockers instead | Owner instruction |
@@ -59,6 +60,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-24 | T3.6g Rule 4 liquidation | `SystemStatus.system_tripped` latch, `TargetCheck.liquidate` and `system_trip`: past the system limit every trader gets an all-cash target and `check_orders` approves sells only (any trader-level buy halts); rules 1/2 still mean no orders. Duplicate net-order symbols and malformed deltas raise; `held_sek` entry required per trader while liquidating. No migration. 805 passed incl. DB. finance-reviewer APPROVE twice; eng-reviewer CHANGES_REQUESTED (missing `system_trip`, decided during review) then APPROVE. Diff ~430 lines, mostly tests. Moved to T3.6c: reject repeated (trader, symbol) rows in hand-built plans, latch monotonic. | this commit |
 | 2026-11-24 | T3.6b Funding and cent splits | `coordinator/funding.py`: pure `fund()` cuts buys at the open to each trader's own cash (1.00 SEK reserve per leg, no flip, no growth, deferred and no-proceeds symbols); `coordinator/splits.py`: `split_market`, `split_internal` in exact cents ready for `post_fill`. `fill_costs` raises `NoProceedsError` for a SELL with net SEK <= 0. 742 passed incl. DB; Phase 2 backtest report on stored data byte-identical before and after. finance-reviewer (10,000 independent fuzz cases, 0 failures) and eng-reviewer APPROVE in round 1; 7 minor fixes applied. Diff over target. | this commit |
 | 2026-11-24 | T3.6a Cleanups and capital cap | `Side` in `domain/side.py`, public `check_symbol`, `net_orders` extracted from `plan_orders`. `check_targets(status, traders, config, *, held_sek, capital_sek)` applies the 40% per-symbol cap on total capital (pro rata, rounded down to 6 dp, rejected traders and non-deciders count as held); `TraderRiskInput.nav_sek`; `risk.yaml` restored to PLAN limits (20%/15%) with required `max_symbol_capital_share`; a rule 8 rejected SELL also alerts. 704 passed incl. DB. finance-reviewer and eng-reviewer APPROVE in round 1; 5 minor fixes applied. Moved to T3.6c: one NAV for `nav_sek` and `budget_sek`, `held_sek` for every enabled trader incl. carried pending buys. Diff over target because of tests. | this commit |
 | 2026-11-22 | T3.5b Risk log | Migration 0004 + `risk/tables.py`: immutable header `risk_runs` (scenario, run_key, stage targets/orders, decision_date, decision_count; unique per scenario/run_key/stage) and `risk_log` (FK + seq, rule 1-9, action, trader, symbol, reason, JSONB str details); CHECKs with btrim, UPDATE/DELETE/TRUNCATE blocked via `ledger_block_mutation`. `risk/log.py`: `write_risk_decisions` (validates in code, header always written so zero-decision runs are recorded and duplicate writes fail in every order, same decision_date across stages of a run; caller supplies the transaction, single writer per run assumed) and `load_risk_log` -> `RiskRunLog` or None, raising on count/seq mismatch. Enum-sync test against `RiskRule`/`RiskAction`. 671 passed incl. DB. finance-reviewer CHANGES_REQUESTED (empty writes unrecorded, loader dropped stage/date) then APPROVE; eng-reviewer APPROVE twice; 3 minor fixes applied. Diff ~520 lines (about half tests), over target. Deferred: JSONB does not keep details key order; cross-stage date check not DB-enforced; optional DB trigger rejecting seq >= decision_count. | this commit |

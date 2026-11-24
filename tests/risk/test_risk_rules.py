@@ -1,3 +1,4 @@
+from dataclasses import replace
 from decimal import Decimal as D
 from types import MappingProxyType
 
@@ -153,19 +154,238 @@ def test_rule3_reported_even_when_halted() -> None:
     ]
 
 
-def test_rule4_system_drawdown_at_limit_passes_past_limit_halts() -> None:
-    assert not targets(status(nav=D(80)), []).halted
-    st = status(nav=D("79.99"))
-    tc = targets(st, [trader("a", {"AAA": D(1)})])
-    oc = orders(BUY_AAA, st=st)
-    for r in (tc, oc):
-        assert r.halted
-        assert [(d.rule, d.action) for d in r.decisions] == [
-            (RiskRule.SYSTEM_DRAWDOWN, RiskAction.HALTED),
-            (RiskRule.SYSTEM_DRAWDOWN, RiskAction.ALERT),
-        ]
-        well_formed(r.decisions)
-    assert not tc.targets and not oc.approved
+TRIP = [
+    (RiskRule.SYSTEM_DRAWDOWN, RiskAction.HALTED),
+    (RiskRule.SYSTEM_DRAWDOWN, RiskAction.ALERT),
+]
+BREACH = status(nav=D("79.99"))
+LATCHED = status(nav=D(99), system_tripped=True)  # drawdown recovered
+SELL_20 = plan([("a", "AAA", -20)], [("AAA", Side.SELL, 20)])
+HOLD_20 = {"a": {"AAA": D(20)}}
+
+
+def kinds(decisions: tuple[RiskDecision, ...]) -> list[tuple[RiskRule, RiskAction]]:
+    return [(d.rule, d.action) for d in decisions]
+
+
+def test_rule4_at_limit_passes() -> None:
+    tc = targets(status(nav=D(80)), [trader("a", {"AAA": D(1)})])
+    assert not tc.halted and not tc.liquidate and tc.targets["a"].weights and tc.decisions == ()
+
+
+@pytest.mark.parametrize(
+    ("st", "latched", "why"),
+    [
+        (BREACH, "false", "system drawdown 0.2001 past limit 0.2"),
+        (LATCHED, "true", "system halt latched, drawdown 0.01, limit 0.2"),
+        (status(nav=D(70), system_tripped=True), "true", "latched, drawdown 0.3, limit 0.2"),
+    ],
+)
+def test_rule4_active_liquidates_every_trader(st: SystemStatus, latched: str, why: str) -> None:
+    ts = [
+        trader("a", {"AAA": D(1)}),
+        trader("bad", {"AAA": D(-1)}),  # rule 6 would keep its holdings
+        trader("cap", {"CAP": D(1)}),  # rule 5 would trim
+        trader("off", {}, disabled=True),
+        trader("past", {"AAA": D(1)}, nav="70"),
+    ]
+    tc = targets(st, ts)
+    assert tc.liquidate and not tc.halted
+    assert {t: dict(p.weights) for t, p in tc.targets.items()} == {t.trader_id: {} for t in ts}
+    assert tc.newly_disabled == {"past"}
+    disabled = (RiskRule.TRADER_DRAWDOWN, RiskAction.DISABLED)
+    assert kinds(tc.decisions) == [*TRIP, disabled, disabled]
+    assert why in tc.decisions[0].reason
+    assert set(tc.decisions[0].details) == {
+        "drawdown",
+        "max_drawdown",
+        "nav",
+        "nav_peak",
+        "latched",
+    }
+    assert tc.decisions[0].details["latched"] == latched
+    well_formed(tc.decisions)
+
+
+@pytest.mark.parametrize("st", [BREACH, LATCHED])
+def test_rule4_holder_missing_from_traders_raises(st: SystemStatus) -> None:
+    ts = [trader("a", {})]
+
+    def run(held: dict[str, dict[str, D]], s: SystemStatus = st) -> TargetCheck:
+        return check_targets(s, ts, CFG, held_sek=held, capital_sek=D(1))
+
+    for value in (D(5), D("NaN"), D("sNaN"), D(-5)):
+        with pytest.raises(ValueError, match=r"liquidation needs every holder.*\['x'\]"):
+            run({"a": {}, "x": {"AAA": value}})
+    assert run({"a": {}, "x": {}, "y": {"AAA": D(0)}}).liquidate  # they hold nothing
+    with pytest.raises(ValueError, match="held_sek has no entry for trader a"):
+        run({"x": {}})
+    killed = run({"x": {"AAA": D(5)}}, status(nav=D(70), kill_switch=True))
+    assert killed.halted  # rule 1 is never masked
+
+
+def test_rule4_bad_sek_inputs_do_not_mask_the_liquidation() -> None:
+    t = TraderRiskInput("a", {}, D(100), D(100), D("NaN"))
+    held = {"a": {"AAA": D("NaN")}}  # presence only
+    assert check_targets(BREACH, [t], CFG, held_sek=held, capital_sek=D("NaN")).liquidate
+
+
+@pytest.mark.parametrize(
+    ("over", "trip"),
+    [
+        ({}, False),
+        ({"nav": D(80)}, False),  # at the limit
+        ({"kill_switch": True}, False),
+        ({"nav": D(70)}, True),
+        ({"system_tripped": True, "nav": D(70)}, True),
+        ({"system_tripped": True}, True),  # recovered drawdown
+        ({"kill_switch": True, "nav": D(70)}, True),  # rule 1 does not affect it
+        ({"kill_switch": True, "system_tripped": True}, True),
+        ({"reconciliation_ok": False, "nav": D(70)}, False),
+        ({"data_complete": False, "nav": D(70)}, False),
+        ({"broker_connected": False, "nav": D(70)}, False),
+        ({"data_complete": False, "system_tripped": True}, False),
+        ({"kill_switch": True, "data_complete": False, "nav": D(70)}, False),
+    ],
+)
+def test_system_trip_tells_the_caller_to_latch(over: dict[str, object], trip: bool) -> None:
+    assert targets(status(**over), [trader("a", {})]).system_trip is trip
+
+
+def test_target_check_never_halted_and_liquidating() -> None:
+    with pytest.raises(ValueError, match="halted and liquidate"):
+        TargetCheck(True, True, True, {}, frozenset(), ())
+
+
+def test_rule4_halted_row_can_accompany_approved_sells() -> None:
+    oc = orders(SELL_20, st=BREACH, holdings=HOLD_20)
+    assert not oc.halted and len(oc.approved) == 1
+    assert TRIP[0] in kinds(oc.decisions)
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        {"kill_switch": True},
+        {"reconciliation_ok": False},
+        {"data_complete": False},
+        {"broker_connected": False},
+    ],
+)
+@pytest.mark.parametrize("trip", [{"nav": D(70)}, {"system_tripped": True}])
+def test_rules_1_and_2_override_rule4_with_trip_reported(
+    flag: dict[str, object], trip: dict[str, object]
+) -> None:
+    st = status(**flag, **trip)
+    tc = targets(st, [trader("a", {"AAA": D(1)}), trader("past", {}, nav="70")])
+    assert tc.halted and not tc.liquidate and not tc.targets
+    assert tc.newly_disabled == {"past"}
+    assert kinds(tc.decisions)[1:3] == TRIP
+    oc = orders(SELL_20, st=st, holdings=HOLD_20)  # not even a sell to cash
+    assert oc.halted and oc.approved == oc.dropped == oc.already_sent == ()
+    assert kinds(oc.decisions)[1:] == TRIP
+
+
+@pytest.mark.parametrize("st", [BREACH, LATCHED])
+@pytest.mark.parametrize(
+    ("p", "who", "details"),
+    [
+        (BUY_AAA, "a", {"delta": "20"}),
+        # Hidden by netting: net sell, fully crossed, or next to a genuine sell.
+        (
+            plan([("a", "AAA", -20), ("b", "AAA", 1)], [("AAA", Side.SELL, 19)]),
+            "b",
+            {"delta": "1"},
+        ),
+        (plan([("a", "AAA", -5), ("b", "AAA", 5)], []), "b", {"delta": "5"}),
+        (
+            plan([("a", "AAA", -20), ("b", "EEE", 3)], [("AAA", Side.SELL, 20)]),
+            "b",
+            {"delta": "3"},
+        ),
+        # A hand-built plan whose market buy has no trader order.
+        (plan([], [("AAA", Side.BUY, 5)]), None, {"net_quantity": "5"}),
+        (plan([("a", "AAA", -5)], [("AAA", Side.BUY, 5)]), None, {"net_quantity": "5"}),
+    ],
+)
+def test_rule4_any_buy_halts_everything(
+    st: SystemStatus, p: Plan, who: str | None, details: dict[str, str]
+) -> None:
+    # No prices at all: missing market data never masks the halt.
+    oc = check_orders(st, p, HOLD_20, {}, {}, {}, D(10**6), "r", ("r:AAA:BUY",), COSTS, CFG)
+    assert oc.halted and oc.approved == oc.dropped == oc.already_sent == ()
+    assert oc.blocked_symbols == frozenset()
+    rejected = (RiskRule.SYSTEM_DRAWDOWN, RiskAction.REJECTED)
+    assert kinds(oc.decisions)[:3] == [*TRIP, rejected]
+    buys = [d for d in oc.decisions if d.action is RiskAction.REJECTED]
+    assert (who, details) in [(d.trader_id, dict(d.details)) for d in buys]
+    well_formed(oc.decisions)
+
+
+@pytest.mark.parametrize("st", [BREACH, LATCHED])
+def test_rule4_sells_pass_rules_6_9_8_7_unchanged(st: SystemStatus) -> None:
+    def run(price: str = "100", **kw: object) -> OrderCheck:
+        kw.setdefault("holdings", HOLD_20)
+        free = orders(SELL_20, price, **kw)  # type: ignore[arg-type]
+        oc = orders(SELL_20, price, st=st, **kw)  # type: ignore[arg-type]
+        assert not oc.halted and kinds(oc.decisions)[:2] == TRIP
+        assert oc.decisions[2:] == free.decisions
+        assert (oc.approved, oc.dropped) == (free.approved, free.dropped)
+        assert (oc.already_sent, oc.blocked_symbols) == (free.already_sent, free.blocked_symbols)
+        return oc
+
+    assert [a.net_order for a in run().approved] == list(SELL_20.net_orders)
+    assert run(holdings={"a": {"AAA": D(19)}}).blocked_symbols == {"AAA"}  # rule 6
+    assert [a.key for a in run(sent=frozenset({"run1:AAA:SELL"})).already_sent] == [
+        "run1:AAA:SELL"
+    ]  # rule 9
+    assert kinds(run(capital="3000").decisions)[2:] == [  # rule 8: no bypass, alert
+        (RiskRule.ORDER_SIZE, RiskAction.REJECTED),
+        (RiskRule.ORDER_SIZE, RiskAction.ALERT),
+    ]
+    assert kinds(run("0.4").decisions)[2:] == [  # rule 7: no proceeds
+        (RiskRule.COST_FILTER, RiskAction.DROPPED),
+        (RiskRule.COST_FILTER, RiskAction.ALERT),
+    ]
+
+
+BAD_DELTAS = [D("NaN"), D("sNaN"), D("Infinity"), D("-Infinity"), -5, -5.0, 5.0]
+
+
+@pytest.mark.parametrize("st", [status(), BREACH])
+@pytest.mark.parametrize("delta", BAD_DELTAS)
+def test_malformed_trader_delta_raises_but_never_masks_a_halt(
+    st: SystemStatus, delta: object
+) -> None:
+    bad = TraderOrder("b", "AAA", delta)  # type: ignore[arg-type]
+    sells = replace(SELL_20, trader_orders=(*SELL_20.trader_orders, bad))
+    with pytest.raises(ValueError, match="delta of b in AAA must be a finite Decimal"):
+        orders(sells, st=st, holdings=HOLD_20)
+    assert orders(sells, st=status(kill_switch=True)).halted
+    buy = replace(sells, trader_orders=(*sells.trader_orders, TraderOrder("c", "EEE", D(1))))
+    assert orders(buy, st=BREACH).halted
+
+
+def test_duplicate_net_order_symbol_raises_but_never_masks_a_halt() -> None:
+    p = plan([("a", "AAA", -20)], [("AAA", Side.SELL, 20), ("AAA", Side.SELL, 20)])
+    for st in (status(), BREACH):
+        with pytest.raises(ValueError, match="duplicate net order for AAA"):
+            orders(p, st=st, holdings={"a": {"AAA": D(40)}})
+    assert orders(p, st=status(data_complete=False)).halted
+    bought = replace(p, net_orders=(*p.net_orders, NetOrder("AAA", Side.BUY, D("sNaN"))))
+    assert orders(bought, st=BREACH).halted
+
+
+def test_rule4_sells_still_need_valid_inputs() -> None:
+    with pytest.raises(ValueError, match="AAA: missing price"):
+        check_orders(BREACH, SELL_20, HOLD_20, {}, FX, INSTR, D(1), "r", (), COSTS, CFG)
+
+
+@pytest.mark.parametrize("value", [None, 0, "", "false"])
+def test_system_tripped_must_be_a_bool(value: object) -> None:
+    assert not status().system_tripped
+    with pytest.raises(ValueError, match="system_tripped"):
+        status(system_tripped=value)  # an unset latch must never read as "not tripped"
 
 
 def test_rule5_trims_to_override_and_default_cap() -> None:

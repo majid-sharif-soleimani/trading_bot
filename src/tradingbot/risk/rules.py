@@ -1,7 +1,8 @@
 """Pure risk rules 1-9 (docs/design/risk.md); no database, broker or clock.
 
 Two stages: `check_targets` on trader weights before sizing, `check_orders` on the
-coordinator's net orders after netting. Both re-apply the halt rules (1, 2, 4).
+coordinator's net orders after netting. Both re-apply rules 1, 2 (no orders) and 4
+(liquidate to cash: sells only).
 See `OrderCheck` for what the caller does with each kind of order outcome.
 """
 
@@ -11,6 +12,7 @@ from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from enum import Enum
 from types import MappingProxyType
+from typing import TypeGuard
 
 from tradingbot.backtest.costs import CostConfig, NoProceedsError, fill_costs
 from tradingbot.coordinator.plan import NetOrder, Plan
@@ -90,8 +92,12 @@ def _decide(
     return RiskDecision(rule, action, trader_id, symbol, reason, details)
 
 
+def _is_finite(value: object) -> TypeGuard[Decimal]:
+    return isinstance(value, Decimal) and value.is_finite()
+
+
 def _finite(name: str, value: object) -> Decimal:
-    if not isinstance(value, Decimal) or not value.is_finite():
+    if not _is_finite(value):
         raise ValueError(f"{name} must be a finite Decimal, got {value!r}")
     return value
 
@@ -109,7 +115,11 @@ def _drawdown(nav: Decimal, nav_peak: Decimal) -> Decimal:
 
 @dataclass(frozen=True)
 class SystemStatus:
-    """Health flags and the system performance index (time-weighted, no capital flows)."""
+    """Health flags and the system performance index (time-weighted, no capital flows).
+
+    `system_tripped` is the rule 4 latch, kept by the caller: once set, rule 4 stays active
+    even when the drawdown recovers.
+    """
 
     kill_switch: bool
     reconciliation_ok: bool
@@ -117,9 +127,12 @@ class SystemStatus:
     broker_connected: bool
     nav: Decimal
     nav_peak: Decimal
+    system_tripped: bool = False
 
     def __post_init__(self) -> None:
         _check_index("system", self.nav, self.nav_peak)
+        if not isinstance(self.system_tripped, bool):  # e.g. None from storage
+            raise ValueError(f"system_tripped must be a bool, got {self.system_tripped!r}")
 
 
 @dataclass(frozen=True)
@@ -151,15 +164,25 @@ class TraderRiskInput:
 class TargetCheck:
     """Outcome of the target stage.
 
-    While halted, rule 3 still runs so drawdown trips are recorded (`newly_disabled`
-    and DISABLED decisions), but rules 6 and 5, including the capital cap, are not run
-    and `targets` is empty.
+    While halted (rules 1, 2) or liquidating (rule 4), rule 3 still runs so drawdown trips
+    are recorded (`newly_disabled` and DISABLED decisions), but rules 6 and 5, including
+    the capital cap, are not run. Halted: `targets` is empty, nothing is traded.
+    Liquidating: every trader has an all-cash target. Never both.
+
+    `system_trip`: the caller must set the rule 4 latch. True while rule 4 is active and
+    every rule 2 flag is healthy, whatever the kill switch. False never clears a latch.
     """
 
     halted: bool
+    liquidate: bool
+    system_trip: bool
     targets: Mapping[str, TargetPortfolio]  # empty when halted
     newly_disabled: frozenset[str]  # reported even when halted
     decisions: tuple[RiskDecision, ...]
+
+    def __post_init__(self) -> None:
+        if self.halted and self.liquidate:
+            raise ValueError("halted and liquidate are mutually exclusive")
 
 
 @dataclass(frozen=True)
@@ -182,9 +205,11 @@ class OrderCheck:
       caller excludes these symbols' trader orders from attribution; holdings stay. A
       blocked symbol whose key was already sent is also in already_sent, which takes
       precedence for reconciliation.
-    - halted: nothing is sent or attributed this run; the decisions explain why. A halt
-      does not cancel reconciliation of keys already sent: the caller handles that
-      outside the risk check.
+    - halted: nothing is sent or attributed this run (rules 1, 2, or a buy while rule 4
+      is active, which is a caller bug); the decisions explain why. Sells under rule 4
+      are not halted, although its HALTED decision is logged. A halt does not
+      cancel reconciliation of keys already sent: the caller handles that outside the
+      risk check.
     """
 
     halted: bool
@@ -195,7 +220,8 @@ class OrderCheck:
     decisions: tuple[RiskDecision, ...]
 
 
-def _halt_decisions(status: SystemStatus, config: RiskConfig) -> list[RiskDecision]:
+def _halt_decisions(status: SystemStatus) -> list[RiskDecision]:
+    """Rules 1 and 2: no orders at all."""
     halted = RiskAction.HALTED
     out: list[RiskDecision] = []
     if status.kill_switch:
@@ -208,22 +234,72 @@ def _halt_decisions(status: SystemStatus, config: RiskConfig) -> list[RiskDecisi
     for ok, flag, why in health:
         if not ok:
             out.append(_decide(RiskRule.SYSTEM_HEALTH, halted, f"system health: {why}", flag=flag))
+    return out
+
+
+def _system_drawdown(status: SystemStatus, config: RiskConfig) -> list[RiskDecision]:
+    """Rule 4: empty unless active (latched, or drawdown strictly past the limit)."""
     dd, limit = _drawdown(status.nav, status.nav_peak), config.system_max_drawdown
-    if dd > limit:
+    if status.system_tripped:
+        reason = f"system halt latched, drawdown {_ratio(dd)}, limit {_s(limit)}"
+    elif dd > limit:
         reason = f"system drawdown {_ratio(dd)} past limit {_s(limit)}"
-        # Two rows on purpose: the halt itself, and an alert that T3.5b notifies on.
-        for action in (halted, RiskAction.ALERT):
-            out.append(
-                _decide(
-                    RiskRule.SYSTEM_DRAWDOWN,
-                    action,
-                    reason,
-                    drawdown=_ratio(dd),
-                    max_drawdown=_s(limit),
-                    nav=_s(status.nav),
-                    nav_peak=_s(status.nav_peak),
-                )
-            )
+    else:
+        return []
+    # Two rows on purpose: the halt itself, and an alert that T3.5b notifies on.
+    return [
+        _decide(
+            RiskRule.SYSTEM_DRAWDOWN,
+            action,
+            reason,
+            drawdown=_ratio(dd),
+            max_drawdown=_s(limit),
+            nav=_s(status.nav),
+            nav_peak=_s(status.nav_peak),
+            latched="true" if status.system_tripped else "false",
+        )
+        for action in (RiskAction.HALTED, RiskAction.ALERT)
+    ]
+
+
+def _require_holders(
+    traders: Sequence[TraderRiskInput], held_sek: Mapping[str, Mapping[str, Decimal]]
+) -> None:
+    """A liquidation must cover every holder; anything but an exact zero counts as held.
+
+    A holder absent from both `traders` and `held_sek` cannot be seen here: covering every
+    holder is the caller's responsibility (T3.6c tests coverage against the ledger).
+    """
+    for t in traders:
+        if t.trader_id not in held_sek:
+            raise ValueError(f"held_sek has no entry for trader {t.trader_id}")
+    ids = {t.trader_id for t in traders}
+    missing = [
+        tid
+        for tid, values in held_sek.items()
+        if tid not in ids
+        and not all(isinstance(v, Decimal) and v.is_zero() for v in values.values())
+    ]
+    if missing:
+        raise ValueError(f"liquidation needs every holder in traders, missing {sorted(missing)}")
+
+
+def _liquidation_buys(plan: Plan) -> list[RiskDecision]:
+    """Rule 4 allows no buy: trader deltas (netting may hide them) and market orders.
+
+    Malformed deltas are skipped; `_validate_inputs` raises on them when nothing halts.
+    """
+    rule, rejected = RiskRule.SYSTEM_DRAWDOWN, RiskAction.REJECTED
+    out: list[RiskDecision] = []
+    for o in plan.trader_orders:
+        if _is_finite(o.delta) and o.delta > 0:
+            reason = f"buy of {_s(o.delta)} while liquidating; no orders this run"
+            out.append(_decide(rule, rejected, reason, o.trader_id, o.symbol, delta=_s(o.delta)))
+    for n in plan.net_orders:
+        if n.side is not Side.SELL:
+            qty = _s(n.quantity) if _is_finite(n.quantity) else str(n.quantity)
+            reason = f"market buy of {qty} while liquidating; no orders this run"
+            out.append(_decide(rule, rejected, reason, None, n.symbol, net_quantity=qty))
     return out
 
 
@@ -353,13 +429,24 @@ def check_targets(
     or not, and has an entry (maybe empty) for each decider. Holdings of non-deciders and
     of traders rejected here count as held in the capital cap; other deciders' holdings
     are replaced by their target. SEK inputs are validated only after the halt check.
+
+    Rules 1/2: halted, no targets. Otherwise, with rule 4 active: `liquidate`, an all-cash
+    target for every trader. Then `traders` must include every holder in `held_sek` and
+    each trader needs an entry there; a holder absent from both is the caller's
+    responsibility (T3.6c tests coverage against the ledger).
     """
     ids = [t.trader_id for t in traders]
     if len(set(ids)) != len(ids):
         raise ValueError("trader ids must be unique")
-    decisions = _halt_decisions(status, config)
+    decisions = _halt_decisions(status)
     halted = bool(decisions)
-    if not halted:
+    trip = _system_drawdown(status, config)
+    decisions += trip
+    liquidate = bool(trip) and not halted
+    healthy = all(d.rule is not RiskRule.SYSTEM_HEALTH for d in decisions)
+    if liquidate:
+        _require_holders(traders, held_sek)
+    elif not halted:
         _validate_capital_inputs(traders, held_sek, capital_sek)
     weights: dict[str, dict[str, Decimal]] = {}
     newly: set[str] = set()
@@ -374,6 +461,9 @@ def check_targets(
                 weights[tid] = {}
             continue
         if halted:
+            continue
+        if liquidate:
+            weights[tid] = {}
             continue
         problem = _long_only_problem(t.weights)
         if problem is not None:
@@ -400,11 +490,18 @@ def check_targets(
             if w > 0:
                 kept[symbol] = w
         weights[tid] = kept
-    if not halted:  # the SEK inputs are not validated while halted
+    if not halted and not liquidate:  # otherwise the SEK inputs are not validated
         navs = {t.trader_id: t.nav_sek for t in traders}
         decisions += _capital_cap(weights, navs, held_sek, capital_sek, config)
     targets = {tid: TargetPortfolio(w) for tid, w in weights.items()}
-    return TargetCheck(halted, MappingProxyType(targets), frozenset(newly), tuple(decisions))
+    return TargetCheck(
+        halted,
+        liquidate,
+        bool(trip) and healthy,
+        MappingProxyType(targets),
+        frozenset(newly),
+        tuple(decisions),
+    )
 
 
 def _validate_inputs(
@@ -418,8 +515,14 @@ def _validate_inputs(
 
     Zero-net symbols need none of these: rule 6 uses only holdings and deltas.
     """
+    for o in plan.trader_orders:
+        _finite(f"delta of {o.trader_id} in {o.symbol}", o.delta)
+    seen: set[str] = set()
     for n in plan.net_orders:
         sym, q = n.symbol, n.quantity
+        if sym in seen:
+            raise ValueError(f"duplicate net order for {sym}")
+        seen.add(sym)
         if not isinstance(q, Decimal) or not q.is_finite() or q <= 0 or q != int(q):
             raise ValueError(f"{sym}: net quantity must be a whole number > 0, got {q!r}")
         for name, table in (("price", prices), ("fx", fx)):
@@ -599,6 +702,8 @@ def check_orders(
 ) -> OrderCheck:
     """Rules 1, 2, 4, 6 (per symbol), then 9, 8, 7 per net order.
 
+    While rule 4 is active only sells may pass; any buy halts the whole run.
+
     `holdings` are pre-trade (trader -> symbol -> qty); `prices`/`fx` are the
     decision-day close and SEK per unit; `instruments` maps symbol -> (mic, currency).
     capital_sek and run_key are always validated; market inputs (prices, fx,
@@ -609,12 +714,15 @@ def check_orders(
         raise ValueError("capital_sek must be > 0")
     if not isinstance(run_key, str) or not run_key:
         raise ValueError("run_key must be a non-empty str")
-    halts = _halt_decisions(status, config)
-    if halts:
-        return OrderCheck(True, (), (), (), frozenset(), tuple(halts))
+    halts = _halt_decisions(status)
+    trip = _system_drawdown(status, config)
+    buys = _liquidation_buys(plan) if trip and not halts else []
+    if halts or buys:
+        return OrderCheck(True, (), (), (), frozenset(), (*halts, *trip, *buys))
     _validate_inputs(plan, prices, fx, instruments, cost_config)
 
-    blocked, decisions = _blocked(plan, holdings)
+    blocked, found_blocked = _blocked(plan, holdings)
+    decisions = [*trip, *found_blocked]
     approved: list[ApprovedOrder] = []
     dropped: list[NetOrder] = []
     already_sent: list[ApprovedOrder] = []
