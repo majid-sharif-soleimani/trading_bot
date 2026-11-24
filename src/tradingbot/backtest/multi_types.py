@@ -65,6 +65,7 @@ class TraderCashEvent:
 
     trader_id: str
     event: CashEvent
+    fx_rate_sek: Decimal  # the session's quote
     ratio: tuple[int, int] | None = None
 
 

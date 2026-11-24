@@ -231,6 +231,14 @@ def test_split_ratio_the_ledger_cannot_hold_raises() -> None:
     run([trader("a", {D0: {}}, "1", ["AAA"])], days, bars, actions=actions)  # nobody holds it
 
 
+def test_split_of_ratio_one_raises() -> None:
+    days = DAYS[:3]
+    actions = {"AAA": CorporateActions(splits=(Split("AAA", D2, D("1.0")),))}
+    with pytest.raises(ValueError, match="split AAA 2024-01-04: ratio 1 is not a split"):
+        run([trader("a", {D0: {"AAA": "1"}}, "1", ["AAA"])], days,
+            {"AAA": flat_bars(days, "100")}, actions=actions)  # fmt: skip
+
+
 # c buys 2 (fully crossed, no market order) or 3 (1 share approved, worth half a share later).
 @pytest.mark.parametrize("weight", ["0.004", "0.006"])
 def test_split_rounding_never_creates_an_unapproved_market_order(weight: str) -> None:

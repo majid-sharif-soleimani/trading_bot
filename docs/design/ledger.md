@@ -64,6 +64,15 @@ Position accounts hold cost basis in `amount` (instrument currency) and the shar
 - Known property, follow-up before T3.6 reporting: a closed foreign position keeps a SEK residual, because the FX effect on the holding is valued at each day's rate and is not realised into `fx_result`.
 - Reversal: every line negated with its original rate and `amount_sek`. The new entry sets `reverses_entry_id` and has `event_id` NULL (there is no reversal event type). The reason goes in the required description. An entry can be reversed once; reversing a reversal reinstates the original.
 
+### Backtest runs
+
+- `tradingbot.backtest.multi_ledger` (pure) turns a multi-trader result into ordered postings: one deposit per trader with capital and one for `unallocated` on the first session, then per session dividends and splits before fills. Market and internal parts are separate fill events. Dividends carry no withholding; foreign amounts use the session's quote.
+- Broker ids: `<run>:<day>:<symbol>:<trader>:<internal|market|dividend|split>` and `<run>:<day>:SEK:<trader>:deposit`; a repeated dividend or split on the same day gets `:2` and so on. An id over 64 characters (the column width) raises; `check_broker_id_length` finds it before a run.
+- Reconciliation folds cash per currency and shares per symbol from the posted lines and compares them every session with each trader's book, `unallocated` and, summed, the simulator. The session's commissions and FX fees, summed over traders, must equal the simulator's market fills. The first difference raises with run, day, trader, account and both values.
+- Reconciliation does not cover cost basis, `realized_pnl`, `dividends`, `fx_exchange`, `fx_result`, the split of costs between traders beyond its effect on cash, or any SEK value and rate of a foreign line. Tests pin those.
+- `tradingbot.backtest.multi_store` checks the instrument ids against the stored instruments, reconciles, then writes the postings and the risk decisions under scenario `backtest:<run>` in the caller's top-level transaction. A run id that is already stored raises before anything is written.
+- Not representable, so recording raises and stores nothing: a fractional split lot whose cash in lieu rounds to 0.00 (1 share at 4.00, split 1001:1000), and a partial removal whose rounded basis is the whole basis (1 share at 0.40, split 100:1, then 99 sold).
+
 ### Main tables
 
 | Table | Purpose |

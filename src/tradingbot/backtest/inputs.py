@@ -1,4 +1,4 @@
-"""Load stored data into backtest engine inputs. The only backtest module that touches the DB."""
+"""Load stored data into backtest engine inputs. The only backtest module that reads the DB."""
 
 import hashlib
 from collections.abc import Sequence

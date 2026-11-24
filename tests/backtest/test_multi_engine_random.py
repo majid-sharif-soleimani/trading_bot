@@ -109,11 +109,12 @@ class AuditedRun(multi_engine._Run):
             self.cap[symbol] = limit / share
 
 
+def data(seed: int) -> dict[str, Any]:
+    return market(1000 + seed, 120, drift=8 if seed in CLIPPED else -8 if seed % 2 else 0)
+
+
 @cache
 def simulate(seed: int) -> MultiResult:
-    data: dict[str, Any] = market(
-        1000 + seed, 120, drift=8 if seed in CLIPPED else -8 if seed % 2 else 0
-    )
     risk = [
         limits(trader_max_drawdown="0.3", max_order_share="0.5"),
         limits(trader_max_drawdown="0.2", system_max_drawdown="0.15",
@@ -131,7 +132,7 @@ def simulate(seed: int) -> MultiResult:
             risk_config=risk,
             run_id=f"run{seed}",
             initial_cash_sek=cash,
-            **data,
+            **data(seed),
         )
 
 

@@ -201,7 +201,7 @@ class _Run:
                 amount, qty = part * _CENT, lots[tid]
                 self.books.by_trader[tid].credit(ccy, amount)
                 event = CashEvent(day, div.symbol, CashEventKind.DIVIDEND, ccy, amount, qty, qty)
-                self.events.append(TraderCashEvent(tid, event))
+                self.events.append(TraderCashEvent(tid, event, self.quote(div.symbol, day)))
 
     def split(self, day: date, spl: Split) -> None:
         symbol, prev_close = spl.symbol, self.last_close.get(spl.symbol)
@@ -229,7 +229,7 @@ class _Run:
                     r.quantity_before,
                     r.quantity_after,
                 )
-                self.events.append(TraderCashEvent(tid, event, ratio))
+                self.events.append(TraderCashEvent(tid, event, self.quote(symbol, day), ratio))
         pending: list[_Pending] = []
         for p in self.pending:
             o = p.order
@@ -533,6 +533,8 @@ class _Run:
 
 def _ledger_ratio(split: Split) -> tuple[int, int]:
     """New and old shares as integers; the ledger keeps at most 8 decimals per quantity."""
+    if split.ratio == 1:
+        raise ValueError(f"split {split.symbol} {split.day}: ratio 1 is not a split")
     new, old = split.ratio.as_integer_ratio()
     if _LEDGER_SCALE % old:
         raise ValueError(f"split {split.symbol} {split.day}: ratio {split.ratio} not representable")
