@@ -21,6 +21,12 @@ All tasks in this phase need both reviews.
   - [x] T3.5a Pure rules 1-9 (`check_targets`, `check_orders`) and `config/risk.yaml`
   - [x] T3.5b `risk_log` table (migration 0004), immutable, and writer for `RiskDecision`
 - [~] **T3.6 Multi-trader backtest** — engine runs all enabled traders through coordinator, risk and ledger; daily snapshots; per-trader metrics. Done when: ledger reconciles with simulator state every day of the backtest. Review: F+E · Model: O
+  - [~] T3.6a Cleanups (neutral `Side`, public `check_symbol`, `net_orders`) and 40% symbol cap on total capital
+  - [ ] T3.6b Pure funding at the open and cent-exact splits
+  - [ ] T3.6c Pure multi-trader engine with parity test against `run_backtest`
+  - [ ] T3.6d Ledger recorder and per-session reconciliation from ledger lines
+  - [ ] T3.6e Snapshots (migration 0005), per-trader and system metrics, P&L identity check, CLI
+  - [ ] T3.6f Dated allocations and capital transfers
 - [ ] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
 
 ## Gate

@@ -104,6 +104,18 @@ flowchart LR
   T3_5b["✅ T3.5b"]:::done
   T3_5 -.- T3_5b
   T3_6["🔄 T3.6 Multi-trader backtest"]:::active
+  T3_6a["🔄 T3.6a"]:::active
+  T3_6 -.- T3_6a
+  T3_6b["⬜ T3.6b"]:::todo
+  T3_6 -.- T3_6b
+  T3_6c["⬜ T3.6c"]:::todo
+  T3_6 -.- T3_6c
+  T3_6d["⬜ T3.6d"]:::todo
+  T3_6 -.- T3_6d
+  T3_6e["⬜ T3.6e"]:::todo
+  T3_6 -.- T3_6e
+  T3_6f["⬜ T3.6f"]:::todo
+  T3_6 -.- T3_6f
   T3_7["⬜ T3.7 Backtest evaluation"]:::todo
   G3["⬜ Gate 3"]:::todo
   T3_1 --> T3_2 --> T3_3 --> T3_4 --> T3_5 --> T3_6 --> T3_7 --> G3
