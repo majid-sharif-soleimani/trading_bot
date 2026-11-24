@@ -81,7 +81,7 @@ Run `/next-task` in Claude Code, or say "continue phase N". The protocol is:
 6. Run the automated gate (`ruff`, `mypy`, `pytest`), then the reviewers the task names (`docs/design/roles.md`).
 7. On approval: tick the task, add one log line to `PROGRESS.md`, set the next task, regenerate `ROADMAP.md` (`python scripts/roadmap.py`), commit and push.
 8. When every task in the phase is done: run the gate review, save it in `docs/results/`, record the verdict in `PROGRESS.md`, and move the pointer to the next phase.
-9. A blocker, a failed gate or a decision only the owner can make: stop, write it under "Blockers" in `PROGRESS.md`, and ask. Other questions go to the `decision-maker` subagent first.
+9. Questions and failed gates go to the `decision-maker` subagent, not the owner. If it answers BLOCKED (real money, accounts, legal, irreversible), write it under "Blockers" in `PROGRESS.md` and go on with other work.
 
 Work can stop after any task. Nothing else needs to be remembered between sessions.
 

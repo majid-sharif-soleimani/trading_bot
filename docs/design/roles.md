@@ -11,7 +11,7 @@ A reviewer never shares context with the implementer, so the work is not grading
 | Implementer | `implementer` | Writes code and tests for one task | Read, Edit, Write, Bash | Sonnet by default; Opus for ledger, risk and execution |
 | Financial reviewer | `finance-reviewer` | Checks the change against market, financial and accounting logic | Read, Grep, Glob, Bash (read-only use) | Opus |
 | Senior software engineer | `eng-reviewer` | Checks simplicity, maintainability, debuggability and extensibility | Read, Grep, Glob, Bash (read-only use) | Sonnet |
-| Decision maker | `decision-maker` | Answers open questions in the owner's place; escalates money, accounts, risk limits, failed gates and scope | Read, Grep, Glob, Bash, WebSearch, WebFetch (read-only use) | Opus |
+| Decision maker | `decision-maker` | Answers open questions in the owner's place; only real money, accounts, legal and irreversible outside actions are left to the owner | Read, Grep, Glob, Bash, WebSearch, WebFetch (read-only use) | Opus |
 
 ### Workflow per task
 
@@ -21,7 +21,7 @@ A reviewer never shares context with the implementer, so the work is not grading
 4. `finance-reviewer` runs only if the diff touches finance-relevant modules (below).
 5. `eng-reviewer` runs on every diff.
 6. Each reviewer returns `APPROVE` or `CHANGES_REQUESTED` with findings.
-7. Findings go back to the implementer. After two rejected rounds the task goes to `decision-maker`, which may escalate to the owner.
+7. Findings go back to the implementer. After two rejected rounds the task goes to `decision-maker`.
 8. On approval of both, the change is merged.
 
 **Finance-relevant modules:** `strategies/`, `backtest/`, `coordinator/`, `risk/`, `execution/`, `brokers/`, `ledger/`, `metrics/`, and any data adjustment (dividends, splits, FX, calendars).

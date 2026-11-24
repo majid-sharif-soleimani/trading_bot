@@ -14,5 +14,5 @@ Follow the protocol in docs/PLAN.md, "How to resume":
 8. Send findings back to `implementer`; after two rejected rounds, ask `decision-maker`.
 9. On approval: mark the task [x], add a log line and the next task to docs/PROGRESS.md, run `python scripts/roadmap.py`, then commit and push following CLAUDE.md.
 10. If the phase is complete, run the gate review, save it to docs/results/, update the phase status and run `python scripts/roadmap.py`.
-Questions: ask `decision-maker` first and record its decision in docs/PROGRESS.md as "decision-maker, owner may override". Ask the owner only what it escalates.
+Questions: never ask the owner; ask `decision-maker` and record its decision in docs/PROGRESS.md as "decision-maker, owner may override". If it answers BLOCKED, write that under "Blockers" and go on with other work whose dependencies are done.
 Keep only verdicts and short summaries in this session. Report at the end in at most 5 lines.
