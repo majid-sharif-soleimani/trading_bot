@@ -75,7 +75,7 @@ Run `/next-task` in Claude Code, or say "continue phase N". The protocol is:
 
 1. Read `docs/PROGRESS.md`: current phase, current task, blockers.
 2. Open only the current phase file.
-3. Take the task marked `[~]`; if none, the first `[ ]` whose dependencies are done.
+3. Take the task marked `[~]`; if none, the first `[ ]` whose dependencies are done. Mark it `[~]`, regenerate `ROADMAP.md`, commit and push.
 4. Read only the design docs listed in that phase's "Read first" line.
 5. Write the task card and dispatch `implementer`.
 6. Run the automated gate (`ruff`, `mypy`, `pytest`), then the reviewers the task names (`docs/design/roles.md`).

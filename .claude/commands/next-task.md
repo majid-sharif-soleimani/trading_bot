@@ -6,7 +6,7 @@ Resume work on the plan. Argument (optional): phase number to work on: $ARGUMENT
 Follow the protocol in docs/PLAN.md, "How to resume":
 1. Read docs/PROGRESS.md. If a phase number was given and its previous gate is not passed, stop and say so.
 2. Open only the current (or given) phase file under docs/phases/.
-3. Take the task marked [~]; otherwise the first [ ] whose dependencies are done. Mark it [~] and run `python scripts/roadmap.py`.
+3. Take the task marked [~]; otherwise the first [ ] whose dependencies are done. Mark it [~], run `python scripts/roadmap.py`, then commit and push so the roadmap on GitHub is current.
 4. Read only the design docs in that phase's "Read first" line.
 5. Write a task card (goal, acceptance criteria, files in scope, relevant contract sections) and dispatch the `implementer` subagent.
 6. Run `ruff check`, `mypy` and `pytest`. If they fail, send the failures back to `implementer`; do not call reviewers.
