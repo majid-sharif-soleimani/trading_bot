@@ -79,9 +79,9 @@ Run `/next-task` in Claude Code, or say "continue phase N". The protocol is:
 4. Read only the design docs listed in that phase's "Read first" line.
 5. Write the task card and dispatch `implementer`.
 6. Run the automated gate (`ruff`, `mypy`, `pytest`), then the reviewers the task names (`docs/design/roles.md`).
-7. On approval: tick the task, add one log line to `PROGRESS.md`, set the next task, commit and push.
+7. On approval: tick the task, add one log line to `PROGRESS.md`, set the next task, regenerate `ROADMAP.md` (`python scripts/roadmap.py`), commit and push.
 8. When every task in the phase is done: run the gate review, save it in `docs/results/`, record the verdict in `PROGRESS.md`, and move the pointer to the next phase.
-9. A blocker, a failed gate or a decision only the owner can make: stop, write it under "Blockers" in `PROGRESS.md`, and ask.
+9. A blocker, a failed gate or a decision only the owner can make: stop, write it under "Blockers" in `PROGRESS.md`, and ask. Other questions go to the `decision-maker` subagent first.
 
 Work can stop after any task. Nothing else needs to be remembered between sessions.
 
@@ -91,6 +91,7 @@ Work can stop after any task. Nothing else needs to be remembered between sessio
 |---|---|
 | `docs/PLAN.md` | This file: goal, decisions, phases, resume protocol |
 | `docs/PROGRESS.md` | Live status and log |
+| `docs/ROADMAP.md` | Generated status graph of all phases and tasks |
 | `docs/phases/*.md` | Tasks and gates per phase |
 | `docs/design/architecture.md` | Layers and data flow |
 | `docs/design/contracts.md` | Strategy, trader, broker and data interfaces |
