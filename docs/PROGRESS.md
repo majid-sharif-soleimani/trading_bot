@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 3 — Ledger and risk
-- **Current task:** T3.6h
+- **Current task:** T3.6d
 - **Last updated:** 2026-11-24
 
 ## Phase status
@@ -61,6 +61,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-24 | T3.6h Clip oversized SELLs | `check_orders` approves floor(limit / (close x fx)) shares of a SELL above the order cap (TRIMMED + ALERT), BUYs still rejected; `coordinator/clipping.py` `hold_back` splits seller deltas into today's part and a held remainder that the engine carries to the next close under a new run key. 967 passed incl. DB. finance-reviewer (400 fuzz runs, 481 clips, no violation) and eng-reviewer APPROVE in round 1; minor fixes applied. Known: a foreign tail worth less than the FX minimum can stay unsold (risk.md). Diff over target because of tests. | this commit |
 | 2026-11-24 | T3.6c Multi-trader engine | `backtest/multi_engine.py` with `multi_books.py`, `multi_fills.py`, `multi_types.py`, `multi_traders.py`: per-trader books plus `unallocated`, per-trader pending orders, funding, risk both stages, drawdowns every close, latch and liquidation, exact reconciliation with SimBroker every session. Parity with `run_backtest` (documented exceptions), hand-checked scenario, seeded random runs, look-ahead test. `SimBroker.apply_split_lots`; risk validation rejects repeated trader rows and net orders that differ from their deltas. 926 passed incl. DB; Phase 2 backtest report byte-identical. finance-reviewer (90 look-ahead runs, 550 extra runs, 0 failures) and eng-reviewer APPROVE in round 1; 7 minor fixes applied. Size limit waived by orchestrator. | this commit |
 | 2026-11-24 | T3.6g Rule 4 liquidation | `SystemStatus.system_tripped` latch, `TargetCheck.liquidate` and `system_trip`: past the system limit every trader gets an all-cash target and `check_orders` approves sells only (any trader-level buy halts); rules 1/2 still mean no orders. Duplicate net-order symbols and malformed deltas raise; `held_sek` entry required per trader while liquidating. No migration. 805 passed incl. DB. finance-reviewer APPROVE twice; eng-reviewer CHANGES_REQUESTED (missing `system_trip`, decided during review) then APPROVE. Diff ~430 lines, mostly tests. Moved to T3.6c: reject repeated (trader, symbol) rows in hand-built plans, latch monotonic. | this commit |
 | 2026-11-24 | T3.6b Funding and cent splits | `coordinator/funding.py`: pure `fund()` cuts buys at the open to each trader's own cash (1.00 SEK reserve per leg, no flip, no growth, deferred and no-proceeds symbols); `coordinator/splits.py`: `split_market`, `split_internal` in exact cents ready for `post_fill`. `fill_costs` raises `NoProceedsError` for a SELL with net SEK <= 0. 742 passed incl. DB; Phase 2 backtest report on stored data byte-identical before and after. finance-reviewer (10,000 independent fuzz cases, 0 failures) and eng-reviewer APPROVE in round 1; 7 minor fixes applied. Diff over target. | this commit |

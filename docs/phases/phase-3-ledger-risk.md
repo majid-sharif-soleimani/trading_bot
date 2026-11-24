@@ -25,8 +25,8 @@ All tasks in this phase need both reviews.
   - [x] T3.6b Pure funding at the open and cent-exact splits
   - [x] T3.6g Rule 4 liquidates to cash then latches (before T3.6c)
   - [x] T3.6c Pure multi-trader engine with parity test against `run_backtest`
-  - [~] T3.6h Clip oversized SELLs over sessions (before T3.6d)
-  - [ ] T3.6d Ledger recorder and per-session reconciliation from ledger lines
+  - [x] T3.6h Clip oversized SELLs over sessions (before T3.6d)
+  - [~] T3.6d Ledger recorder and per-session reconciliation from ledger lines
   - [ ] T3.6e Snapshots (migration 0005), per-trader and system metrics, P&L identity check, CLI
   - [ ] T3.6f Dated allocations and capital transfers
 - [ ] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O

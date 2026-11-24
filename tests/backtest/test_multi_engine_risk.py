@@ -95,7 +95,7 @@ def test_rule_3_trip_of_a_flat_trader_cancels_its_pending_buy() -> None:
     assert notes(r)[-1] == (D2, "a", "CCC", "cancelled_replaced")
 
 
-def test_rule_8_rejected_exit_alerts_and_is_replanned() -> None:
+def test_rule_8_clipped_exit_alerts_and_is_replanned() -> None:
     days = DAYS[:6]
     r = run(
         [
@@ -107,13 +107,15 @@ def test_rule_8_rejected_exit_alerts_and_is_replanned() -> None:
         risk=limits(trader_max_drawdown="0.2", max_order_share="0.5"),
     )
     # a holds 400. D3: NAV 102 000 after 130 000 trips; the exit of 92 000 is above half of
-    # 152 000. D4: 56 000 is below half of 116 000, so the replanned exit passes.
+    # 151 980, so 330 x 230 = 75 900 goes first. D4: the replanned rest of 70 passes.
     assert dict(r.trips.traders) == {"a": D3}
     alerts = [d.action for d in decisions(r, D3, "orders")]
-    assert alerts == [RiskAction.REJECTED, RiskAction.ALERT]
+    assert alerts == [RiskAction.TRIMMED, RiskAction.ALERT]
     assert decisions(r, D4, "orders") == ()
-    assert notes(r) == [(D4, "a", "AAA", "dropped_by_risk")]
-    assert fills(r) == [(D1, "AAA", "BUY", 400), (D5, "AAA", "SELL", 400)]
+    assert notes(r) == [(D4, "a", "AAA", "cancelled_replaced")]
+    assert fills(r) == [
+        (D1, "AAA", "BUY", 400), (D4, "AAA", "SELL", 330), (D5, "AAA", "SELL", 70),
+    ]  # fmt: skip
 
 
 def test_rule_4_trip_liquidates_everyone_then_stays_in_cash() -> None:

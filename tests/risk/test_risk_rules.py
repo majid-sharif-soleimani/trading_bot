@@ -339,8 +339,10 @@ def test_rule4_sells_pass_rules_6_9_8_7_unchanged(st: SystemStatus) -> None:
     assert [a.key for a in run(sent=frozenset({"run1:AAA:SELL"})).already_sent] == [
         "run1:AAA:SELL"
     ]  # rule 9
-    assert kinds(run(capital="3000").decisions)[2:] == [  # rule 8: no bypass, alert
-        (RiskRule.ORDER_SIZE, RiskAction.REJECTED),
+    clipped = run(capital="3000")  # rule 8: no bypass, 15 of 20 shares
+    assert [x.net_order.quantity for x in clipped.approved] == [15]
+    assert kinds(clipped.decisions)[2:] == [
+        (RiskRule.ORDER_SIZE, RiskAction.TRIMMED),
         (RiskRule.ORDER_SIZE, RiskAction.ALERT),
     ]
     assert kinds(run("0.4").decisions)[2:] == [  # rule 7: no proceeds
@@ -530,17 +532,55 @@ def test_rule8_order_size_cap() -> None:
     well_formed(oc.decisions)
 
 
-def test_rule8_rejected_sell_adds_alert() -> None:
-    sell = plan([("a", "AAA", -21)], [("AAA", Side.SELL, 21)])
-    oc = orders(sell, capital="4000", holdings={"a": {"AAA": D(21)}})
-    assert oc.dropped == sell.net_orders and oc.approved == ()
-    assert [(d.rule, d.action, d.symbol) for d in oc.decisions] == [
-        (RiskRule.ORDER_SIZE, RiskAction.REJECTED, "AAA"),
-        (RiskRule.ORDER_SIZE, RiskAction.ALERT, "AAA"),
+@pytest.mark.parametrize(
+    ("symbol", "capital", "clipped"),
+    [("AAA", "4000", 20), ("AAA", "4199.99", 20), ("EEE", "4399", 1), ("AAA", "200", 1)],
+)
+def test_rule8_clips_an_oversized_sell(symbol: str, capital: str, clipped: int) -> None:
+    sell = plan([("a", symbol, -21)], [(symbol, Side.SELL, 21)])
+    oc = orders(sell, capital=capital, holdings={"a": {symbol: D(21)}})
+    (order,) = oc.approved
+    assert order.net_order == NetOrder(symbol, Side.SELL, D(clipped)) and oc.dropped == ()
+    assert order.key == f"run1:{symbol}:SELL"
+    assert kinds(oc.decisions) == [
+        (RiskRule.ORDER_SIZE, RiskAction.TRIMMED),
+        (RiskRule.ORDER_SIZE, RiskAction.ALERT),
     ]
     assert oc.decisions[0].details == oc.decisions[1].details
-    assert dict(oc.decisions[1].details) == {"notional_sek": "2100", "limit_sek": "2000"}
+    assert oc.decisions[0].details["net_quantity"] == "21"
+    rerun = orders(
+        sell, capital=capital, holdings={"a": {symbol: D(21)}}, sent=frozenset({order.key})
+    )
+    assert [x.net_order for x in rerun.already_sent] == list(sell.net_orders)  # unclipped
+    assert oc.decisions[0].details["clipped_quantity"] == str(clipped)
     well_formed(oc.decisions)
+
+
+def test_rule8_sell_below_one_share_is_rejected_with_alert() -> None:
+    sell = plan([("a", "AAA", -21)], [("AAA", Side.SELL, 21)])
+    oc = orders(sell, capital="199.99", holdings={"a": {"AAA": D(21)}})
+    assert oc.dropped == sell.net_orders and oc.approved == ()
+    assert kinds(oc.decisions) == [
+        (RiskRule.ORDER_SIZE, RiskAction.REJECTED),
+        (RiskRule.ORDER_SIZE, RiskAction.ALERT),
+    ]
+    assert dict(oc.decisions[1].details) == {"notional_sek": "2100", "limit_sek": "99.995"}
+    well_formed(oc.decisions)
+
+
+def test_rule7_no_proceeds_uses_the_clipped_quantity() -> None:
+    sell = plan([("a", "AAA", -21)], [("AAA", Side.SELL, 21)])
+    hold = {"a": {"AAA": D(21)}}
+    # 21 x 5 pays the commission of 10, the clipped 2 x 5 does not.
+    assert orders(sell, "5", holdings=hold).approved
+    oc = orders(sell, "5", holdings=hold, capital="20")
+    assert oc.dropped == sell.net_orders and oc.approved == ()  # the original 21
+    assert kinds(oc.decisions) == [
+        (RiskRule.ORDER_SIZE, RiskAction.TRIMMED),
+        (RiskRule.ORDER_SIZE, RiskAction.ALERT),
+        (RiskRule.COST_FILTER, RiskAction.DROPPED),
+        (RiskRule.COST_FILTER, RiskAction.ALERT),
+    ]
 
 
 def test_rule9_blocked_symbol_already_sent_is_still_reconciled() -> None:

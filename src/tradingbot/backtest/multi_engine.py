@@ -50,6 +50,7 @@ from tradingbot.coordinator import (
     TraderInput,
     TraderOrder,
     fund,
+    hold_back,
     net_orders,
     plan_orders,
 )
@@ -75,6 +76,12 @@ _LEDGER_SCALE = 10**8  # ledger quantities have at most 8 decimals
 class _Pending:
     order: TraderOrder
     noted: bool = False  # a deferral is noted once
+    held: Decimal = _ZERO  # shares of a clipped sell that wait for the next close
+
+    @property
+    def today(self) -> TraderOrder:
+        """The part for the next open; may be zero shares."""
+        return replace(self.order, delta=self.order.delta + self.held)
 
 
 def run_multi_backtest(
@@ -231,7 +238,8 @@ class _Run:
                 if not qty:
                     self.notes.append(order_note(day, o, NoteReason.DROPPED_AFTER_SPLIT))
                     continue
-                p = replace(p, order=replace(o, delta=qty.copy_sign(o.delta)))
+                today = scale_shares(abs(p.today.delta), spl.ratio)
+                p = replace(p, order=replace(o, delta=qty.copy_sign(o.delta)), held=qty - today)
             pending.append(p)
         self.pending = pending
         if (net := self.approved.get(symbol)) is not None:
@@ -241,7 +249,7 @@ class _Run:
     # --- the open
 
     def fill(self, day: date) -> None:
-        orders = [p.order for p in self.pending]
+        orders = [o for p in self.pending if (o := p.today).delta]
         plan = net_orders(orders)
         symbols = frozenset(plan.crossed)
         bars = {s: bar for s in symbols if (bar := self.bar_on[s].get(day)) is not None}
@@ -282,7 +290,7 @@ class _Run:
         for f in trader_parts(day, funding.plan, costs, opens, quotes, currencies):
             self.books.by_trader[f.part.trader_id].trade(f.symbol, f.part)
             self.trader_fills.append(f)
-        self.defer(day, {(o.trader_id, o.symbol) for o in funding.deferred})
+        self.carry(day, {(o.trader_id, o.symbol) for o in funding.deferred})
 
     def still_approved(self, n: NetOrder) -> bool:
         """A split may round the netted order to more than was approved, or flip it."""
@@ -300,16 +308,22 @@ class _Run:
         self.fills.append(Fill(day, n.symbol, n.side, n.quantity, out.costs))
         return out.costs
 
-    def defer(self, day: date, keys: Collection[tuple[str, str]]) -> None:
-        deferred: list[_Pending] = []
+    def carry(self, day: date, deferred: Collection[tuple[str, str]]) -> None:
+        """Keep deferred orders, merged with their held-back shares, and other held-back shares."""
+        kept: list[_Pending] = []
         for p in self.pending:
-            if (p.order.trader_id, p.order.symbol) not in keys:
+            if (p.order.trader_id, p.order.symbol) not in deferred:
+                if p.held:
+                    assert p.order.delta < 0  # only sells are clipped
+                    kept.append(_Pending(replace(p.order, delta=-p.held)))
                 continue
             if not p.noted and day != self.last_day:
-                self.notes.append(order_note(day, p.order, NoteReason.DEFERRED_NO_BAR))
+                self.notes.append(order_note(day, p.today, NoteReason.DEFERRED_NO_BAR))
                 p = replace(p, noted=True)
-            deferred.append(p)
-        self.pending = deferred
+            # Nothing was sold: today's part and the held-back shares are one order again, with
+            # the sum unchanged, and the next close clips it anew.
+            kept.append(replace(p, held=_ZERO))
+        self.pending = kept
 
     # --- the close
 
@@ -474,6 +488,16 @@ class _Run:
         self.approved = {a.net_order.symbol: a.net_order for a in orders.approved}
         self.dropped = frozenset(n.symbol for n in orders.dropped)
         self.blocked = orders.blocked_symbols
+        net = {n.symbol: n.quantity for n in netted.net_orders}
+        clipped = {s: n.quantity for s, n in self.approved.items() if n.quantity < net[s]}
+        # `hold_back` is the only place that splits a clipped sell: the engine keeps its held-back
+        # shares, and `_Pending.today` (order minus held) is then its part for the next open.
+        _, later = hold_back(netted, clipped)
+        held = {(o.trader_id, o.symbol): -o.delta for o in later}
+        self.pending = [
+            replace(p, held=held.get((p.order.trader_id, p.order.symbol), _ZERO))
+            for p in self.pending
+        ]
 
     # --- helpers and result
 

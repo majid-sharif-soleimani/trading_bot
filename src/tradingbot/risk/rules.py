@@ -8,7 +8,7 @@ See `OrderCheck` for what the caller does with each kind of order outcome.
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from enum import Enum
 from fractions import Fraction
@@ -188,7 +188,7 @@ class TargetCheck:
 
 @dataclass(frozen=True)
 class ApprovedOrder:
-    net_order: NetOrder
+    net_order: NetOrder  # a clipped SELL has fewer shares than the plan's net order
     key: str
 
 
@@ -196,12 +196,16 @@ class ApprovedOrder:
 class OrderCheck:
     """Outcome of the order stage.
 
-    - approved: send these market orders.
+    - approved: send these market orders. A SELL above the order cap (rule 8) is clipped:
+      its quantity is below the plan's. Split the trader orders with `hold_back`; the
+      held-back rest joins the next run, with a new run key.
     - dropped: not sent, internal crosses kept (rule 7 drop, rule 8 reject): pass
-      `Execution` with executed_quantity 0 to `attribute`.
+      `Execution` with executed_quantity 0 to `attribute`. A clipped SELL dropped by rule 7
+      is listed with its original, unclipped quantity.
     - already_sent: rule 9, the key was sent before. Not sent again; the caller
       reconciles with the broker's real fill (attribute with the real executed
-      quantity, or skip if already attributed), never with 0.
+      quantity, or skip if already attributed), never with 0. Carries the plan's unclipped
+      net quantity, although fewer shares may have been sent if the SELL was clipped.
     - blocked_symbols: rule 6 violations; no market order AND no internal crossing. The
       caller excludes these symbols' trader orders from attribution; holdings stay. A
       blocked symbol whose key was already sent is also in already_sent, which takes
@@ -598,28 +602,39 @@ def _notional_sek(n: NetOrder, close: Decimal, rate: Decimal) -> Decimal:
 
 
 def _order_size(
-    n: NetOrder, notional: Decimal, capital_sek: Decimal, config: RiskConfig
-) -> tuple[RiskDecision, ...]:
-    """Reject above the limit; a rejected SELL also alerts (an exit that does not happen)."""
+    n: NetOrder, close: Decimal, rate: Decimal, capital_sek: Decimal, config: RiskConfig
+) -> tuple[Decimal, tuple[RiskDecision, ...]]:
+    """Shares allowed by rule 8 (0 = rejected): above the limit a SELL is clipped, a BUY rejected.
+
+    An oversized SELL always alerts: the exit is delayed, or does not happen.
+    """
+    notional = _notional_sek(n, close, rate)
     with localcontext(Context(prec=28)):
         limit = config.max_order_share * capital_sek
     if notional <= limit:
-        return ()
+        return n.quantity, ()
     reason = (
         f"SEK notional {_s(notional)} above {_s(config.max_order_share)} of capital = {_s(limit)}"
     )
+    details = {"notional_sek": _s(notional), "limit_sek": _s(limit)}
+    allowed = _ZERO
     actions = [RiskAction.REJECTED]
     if n.side is Side.SELL:
+        # exact, so the clipped notional is never above the limit
+        allowed = Decimal(Fraction(limit) // (Fraction(close) * Fraction(rate)))
         actions.append(RiskAction.ALERT)
-    return tuple(
+    if allowed:
+        actions[0] = RiskAction.TRIMMED
+        reason = f"sell of {_s(n.quantity)} clipped to {_s(allowed)}: {reason}"
+        details |= {"net_quantity": _s(n.quantity), "clipped_quantity": _s(allowed)}
+    return allowed, tuple(
         _decide(
             RiskRule.ORDER_SIZE,
             action,
             reason,
             None,
             n.symbol,
-            notional_sek=_s(notional),
-            limit_sek=_s(limit),
+            **details,
         )
         for action in actions
     )
@@ -713,7 +728,8 @@ def check_orders(
 ) -> OrderCheck:
     """Rules 1, 2, 4, 6 (per symbol), then 9, 8, 7 per net order.
 
-    While rule 4 is active only sells may pass; any buy halts the whole run.
+    While rule 4 is active only sells may pass; any buy halts the whole run. A SELL above
+    the order cap is approved with a clipped quantity (see `OrderCheck`).
 
     `holdings` are pre-trade (trader -> symbol -> qty); `prices`/`fx` are the
     decision-day close and SEK per unit; `instruments` maps symbol -> (mic, currency).
@@ -749,15 +765,19 @@ def check_orders(
         if dup is not None or sym in blocked:
             continue
         close, rate = prices[sym], fx[sym]
-        notional = _notional_sek(n, close, rate)
-        found = _order_size(n, notional, capital_sek, config)
-        if not found:
-            found = _cost_filter(n, close, rate, notional, instruments[sym], cost_config, config)
-        if found:
-            dropped.append(n)
-        else:
-            approved.append(ApprovedOrder(n, key))
+        allowed, found = _order_size(n, close, rate, capital_sek, config)
         decisions.extend(found)
+        if allowed:
+            order = replace(n, quantity=allowed)
+            notional = _notional_sek(order, close, rate)
+            costly = _cost_filter(
+                order, close, rate, notional, instruments[sym], cost_config, config
+            )
+            decisions.extend(costly)
+            if not costly:
+                approved.append(ApprovedOrder(order, key))
+                continue
+        dropped.append(n)
     return OrderCheck(
         False,
         tuple(approved),

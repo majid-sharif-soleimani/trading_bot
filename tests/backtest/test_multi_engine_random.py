@@ -2,24 +2,32 @@
 
 import random
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal as D
+from fractions import Fraction as F
 from functools import cache
+from itertools import pairwise
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from multi_helpers import ALL, Func, limits, market
 
+from tradingbot.backtest import multi_engine
+from tradingbot.backtest.corporate_actions import Split
 from tradingbot.backtest.engine import Schedule
 from tradingbot.backtest.multi_engine import run_multi_backtest
 from tradingbot.backtest.multi_types import EngineTrader, MultiResult
 from tradingbot.coordinator import TraderPart
 from tradingbot.domain.side import Side
-from tradingbot.risk import RiskAction, RiskRule
+from tradingbot.risk import RiskAction, RiskRule, SystemStatus
+from tradingbot.strategies.base import TargetPortfolio
 
 SYMBOLS = [i.symbol for i in ALL]
 CURRENCY = {i.symbol: i.currency for i in ALL}
-SEEDS = range(24)
+CLIPPED = range(24, 36)  # small order cap and rising prices, so exits are clipped
+SEEDS = range(CLIPPED.stop)
 SCHEDULES = [Schedule.DAILY, Schedule.DAILY, Schedule.WEEKLY, Schedule.MONTHLY]
 
 
@@ -41,19 +49,90 @@ def traders(seed: int) -> list[EngineTrader]:
     return out
 
 
+class AuditedRun(multi_engine._Run):
+    """Checks the order cap and that no decided sell is sold twice, exactly, every session."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.cap: dict[str, F] = {}  # shares that fit below the order cap, after splits
+        # (trader, symbol) -> shares of the decided sell not sold yet, after splits
+        self.unsold: dict[tuple[str, str], F] = {}
+
+    def split(self, day: date, spl: Split) -> None:
+        super().split(day, spl)
+        ratio = F(spl.ratio)
+        if spl.symbol in self.cap:
+            self.cap[spl.symbol] *= ratio
+        for key in self.unsold:
+            if key[1] == spl.symbol:
+                self.unsold[key] *= ratio
+
+    def fill(self, day: date) -> None:
+        n, m = len(self.fills), len(self.trader_fills)
+        super().fill(day)
+        for fill in self.fills[n:]:
+            assert F(fill.quantity) <= self.cap[fill.symbol]
+        for f in self.trader_fills[m:]:
+            if f.part.side is Side.SELL:
+                key = f.part.trader_id, f.symbol
+                self.unsold[key] -= F(f.part.quantity)
+                assert self.unsold[key] >= 0
+        self.check_unsold()
+
+    def check_unsold(self) -> None:
+        for p in self.pending:  # sold so far + today's part + the rest <= decided
+            if p.order.delta < 0:
+                assert F(-p.order.delta) <= self.unsold[p.order.trader_id, p.order.symbol]
+
+    def plan(
+        self,
+        day: date,
+        status: SystemStatus,
+        targets: Mapping[str, TargetPortfolio],
+        carried: Any,
+        navs: Mapping[str, D],
+        capital: D,
+    ) -> None:
+        super().plan(day, status, targets, carried, navs, capital)
+        kept = {(p.order.trader_id, p.order.symbol) for p in carried}
+        for p in self.pending:
+            o = p.order
+            if o.delta < 0 and (o.trader_id, o.symbol) not in kept:  # decided today
+                assert -o.delta <= self.books.by_trader[o.trader_id].positions[o.symbol]
+                self.unsold[o.trader_id, o.symbol] = F(-o.delta)
+        self.check_unsold()
+        limit = F(self.risk_config.max_order_share) * F(capital) + F(1, 10**9)
+        self.cap = {}
+        for symbol, net in self.approved.items():
+            share = F(self.last_close[symbol]) * F(self.quote(symbol, day))
+            assert F(net.quantity) * share <= limit
+            self.cap[symbol] = limit / share
+
+
 @cache
 def simulate(seed: int) -> MultiResult:
-    data: dict[str, Any] = market(1000 + seed, 120, drift=-8 if seed % 2 else 0)
+    data: dict[str, Any] = market(
+        1000 + seed, 120, drift=8 if seed in CLIPPED else -8 if seed % 2 else 0
+    )
     risk = [
         limits(trader_max_drawdown="0.3", max_order_share="0.5"),
         limits(trader_max_drawdown="0.2", system_max_drawdown="0.15",
                max_symbol_capital_share="0.4", max_cost_share="0.005", max_order_share="0.2"),
         limits(system_max_drawdown="0.05", max_order_share="0.5"),
     ][seed % 3]  # fmt: skip
+    if seed in CLIPPED:
+        risk = limits(max_order_share="0.05", **{
+            "system_max_drawdown" if seed % 2 else "trader_max_drawdown": "0.1"
+        })  # fmt: skip
     cash = D([20_000, 100_000, 1_000_000][seed % 7 % 3]) + D("0.37")
-    return run_multi_backtest(
-        traders=traders(seed), risk_config=risk, run_id=f"run{seed}", initial_cash_sek=cash, **data
-    )
+    with patch.object(multi_engine, "_Run", AuditedRun):
+        return run_multi_backtest(
+            traders=traders(seed),
+            risk_config=risk,
+            run_id=f"run{seed}",
+            initial_cash_sek=cash,
+            **data,
+        )
 
 
 def signed(p: TraderPart) -> D:
@@ -108,9 +187,27 @@ def check_invariants(r: MultiResult) -> None:
     for tid, day in r.trips.traders.items():  # sells only after a trip
         late = [f.part.side for f in r.trader_fills if f.part.trader_id == tid and f.session > day]
         assert Side.BUY not in late
+    for symbol, clipped, day in clips(r):  # the cap holds at the next open, before a split
+        split = any(
+            (e.event.symbol, e.event.kind, e.event.session) == (symbol, "split", day)
+            for e in r.cash_events
+        )
+        sold = [f.quantity for f in r.fills if (f.session, f.symbol) == (day, symbol)]
+        assert len(sold) <= 1 and (split or all(q <= clipped for q in sold))
     if r.trips.system:
         assert all(f.side is Side.SELL for f in r.fills if f.session > r.trips.system)
         assert all(d.decision.as_of < r.trips.system for d in r.decisions)
+
+
+def clips(r: MultiResult) -> list[tuple[str, D, date]]:
+    """Clipped sells: symbol, shares allowed, the session they may trade in."""
+    days = [p.session for p in r.equity_curve]
+    return [
+        (d.symbol or "", D(d.details["clipped_quantity"]), days[days.index(x.decision_date) + 1])
+        for x in r.risk_runs
+        for d in x.decisions
+        if d.rule is RiskRule.ORDER_SIZE and d.action is RiskAction.TRIMMED
+    ]
 
 
 def seen_in(r: MultiResult) -> Counter[str]:
@@ -121,6 +218,33 @@ def seen_in(r: MultiResult) -> Counter[str]:
     for d in (d for x in r.risk_runs for d in x.decisions):
         seen["capital cap"] += d.rule is RiskRule.SYMBOL_CAP and "held_sek" in d.details
         seen["alert"] += d.action is RiskAction.ALERT
+    by_fill = {(f.session, f.symbol): f for f in r.fills}
+    later = {p.session: q.session for p, q in pairwise(r.equity_curve)}
+    for symbol, clipped, day in clips(r):
+        fill = by_fill.get((day, symbol))
+        if fill is None or fill.quantity != clipped:
+            continue
+        seen["clipped"] += 1
+        day_fills = [f for f in r.trader_fills if (f.session, f.symbol) == (day, symbol)]
+        seen["clipped crossing"] += any(f.kind == "internal" for f in day_fills)
+        seen["clipped, several sellers"] += (
+            len({f.part.trader_id for f in day_fills if f.part.side is Side.SELL}) > 1
+        )
+        seen["clipped again"] += any(
+            x.decision_date == day
+            and any(d.rule is RiskRule.ORDER_SIZE and d.symbol == symbol for d in x.decisions)
+            for x in r.risk_runs
+        )
+        # The seller does not decide on `day`, yet its rest is sold at the next open.
+        deciders = {d.trader_id for d in r.decisions if d.decision.as_of == day}
+        seen["held-back rest sold"] += any(
+            f.session == later.get(day)
+            and f.symbol == symbol
+            and f.part.side is Side.SELL
+            and f.part.trader_id not in deciders | set(r.trips.traders)
+            and r.trips.system is None
+            for f in r.trader_fills
+        )
     return seen
 
 
@@ -134,7 +258,8 @@ def test_every_scenario_is_exercised() -> None:
     for what in ("internal SEK", "internal EUR", "trader trip", "system trip", "capital cap",
                  "reduced_for_cash", "reduced_counterparty", "deferred_no_bar",
                  "cancelled_replaced", "halt_cancelled", "dropped_by_risk",
-                 "dropped_after_split", "alert"):  # fmt: skip
+                 "dropped_after_split", "alert", "clipped", "clipped crossing",
+                 "clipped, several sellers", "clipped again", "held-back rest sold"):  # fmt: skip
         assert seen[what], (what, dict(seen))
 
 
