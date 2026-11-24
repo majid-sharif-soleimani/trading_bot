@@ -119,7 +119,7 @@ def load_cost_config(path: Path) -> CostConfig:
 
 
 class NoProceedsError(ValueError):
-    """A SELL whose commission reaches the notional: the fill would yield no proceeds."""
+    """A SELL that would yield no proceeds: net SEK after commission and FX fee is <= 0."""
 
 
 class FxConversion(NamedTuple):
@@ -242,6 +242,9 @@ def fill_costs(
     else:
         sek, fee = fx_conversion(converted, fx, cfg.fx)
         net = {currency: _ZERO_CENT, _BASE: -sign * sek - fee}
+
+    if side is Side.SELL and net[_BASE] <= 0:
+        raise NoProceedsError(f"costs leave no proceeds: net {net[_BASE]} SEK on {notional}")
 
     return FillCosts(
         side=side,

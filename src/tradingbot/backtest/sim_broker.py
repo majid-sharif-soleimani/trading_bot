@@ -86,7 +86,7 @@ class SimBroker:
                 raise ValueError(f"oversell {symbol}: {qty} > {self.quantity(symbol)}")
             try:
                 costs = price(qty)
-            except NoProceedsError:  # commission reaches the notional
+            except NoProceedsError:  # costs reach the notional
                 return FillOutcome(quantity, None, "no_proceeds")
         elif qty > 0 and not self._fits(price(qty)):
             lo, hi = 0, int(qty)  # cost is non-decreasing in quantity: binary search

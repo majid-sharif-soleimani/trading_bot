@@ -16,7 +16,7 @@ from tradingbot.strategies.base import TargetPortfolio, check_symbol
 _ZERO = Decimal(0)
 
 
-def _check_money(name: str, value: object, *, positive: bool) -> Decimal:
+def check_money(name: str, value: object, *, positive: bool) -> Decimal:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise ValueError(f"{name} must be a finite Decimal")
     if value < 0 or (positive and value == 0):
@@ -39,10 +39,10 @@ class TraderInput:
     def __post_init__(self) -> None:
         if not isinstance(self.trader_id, str) or not self.trader_id:
             raise ValueError("trader_id must be a non-empty str")
-        _check_money(f"budget_sek of {self.trader_id}", self.budget_sek, positive=False)
+        check_money(f"budget_sek of {self.trader_id}", self.budget_sek, positive=False)
         for symbol, qty in self.holdings.items():
             check_symbol(symbol)
-            _check_money(f"holding {symbol} of {self.trader_id}", qty, positive=False)
+            check_money(f"holding {symbol} of {self.trader_id}", qty, positive=False)
             _check_integral(f"holding {symbol} of {self.trader_id}", qty)
         object.__setattr__(self, "holdings", MappingProxyType(dict(self.holdings)))
 
@@ -122,10 +122,10 @@ def plan_orders(
     if len(set(ids)) != len(ids):
         raise ValueError("trader ids must be unique")
     for symbol, price in prices.items():
-        _check_money(f"price of {symbol}", price, positive=True)
+        check_money(f"price of {symbol}", price, positive=True)
         if symbol not in fx:
             raise ValueError(f"no FX rate for {symbol}")
-        _check_money(f"fx of {symbol}", fx[symbol], positive=True)
+        check_money(f"fx of {symbol}", fx[symbol], positive=True)
 
     orders: list[TraderOrder] = []
     skipped: list[Skipped] = []

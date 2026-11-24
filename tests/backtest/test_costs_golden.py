@@ -262,6 +262,22 @@ def test_sell_with_commission_above_notional_raises() -> None:
         fc(Side.SELL, 1, D("50.00"), "XSTO", "SEK", D(1), CostConfig.model_validate(data))
 
 
+def test_sell_net_sek_boundary_shipped_config() -> None:
+    c = load_cost_config(SHIPPED)
+    # 1.80 x 0.999 = 1.7982 -> 1.80, cap 0.02 -> 1.78 EUR -> 19.58 - 20.00 = -0.42 SEK
+    with pytest.raises(NoProceedsError, match=r"no proceeds: net -0\.42 SEK"):
+        fc(Side.SELL, 1, D("1.80"), "XETR", "EUR", D(11), c)
+    # 1.85 x 0.999 = 1.84815 -> 1.85, cap 0.02 -> 1.83 EUR -> 20.13 - 20.00 = +0.13 SEK
+    assert fc(Side.SELL, 1, D("1.85"), "XETR", "EUR", D(11), c).net_sek == D("0.13")
+    # net exactly 0.00 raises: 2.00 x 10 - 20.00 with no commission
+    data = config_dict()
+    data["commission"]["XETR"]["max_rate"] = "0.001"
+    free = CostConfig.model_validate(data)
+    with pytest.raises(NoProceedsError, match=r"net 0\.00 SEK"):
+        fc(Side.SELL, 1, D("2.00"), "XETR", "EUR", D(10), free)
+    assert fc(Side.BUY, 1, D("2.00"), "XETR", "EUR", D(10), free).net_sek == D("-40.00")
+
+
 def test_default_commission_applies_to_unknown_mic() -> None:
     data = config_dict()
     data["default_commission"] = {"currency": "USD", "rate": "0.001", "minimum": "1.00"}

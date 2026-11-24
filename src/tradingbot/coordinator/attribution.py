@@ -62,7 +62,9 @@ class TraderFill:
     fx_fee_sek: Decimal
 
 
-def _split(total: int, weights: Mapping[str, int], *, capped: bool = True) -> dict[str, int]:
+def largest_remainder(
+    total: int, weights: Mapping[str, int], *, capped: bool = True
+) -> dict[str, int]:
     """Split `total` units pro rata to `weights`; floor, then largest remainders, ties by id.
 
     With `capped` (share splits) total must not exceed the weight sum, so no part exceeds
@@ -79,7 +81,7 @@ def _split(total: int, weights: Mapping[str, int], *, capped: bool = True) -> di
     return parts
 
 
-def _cents(name: str, value: Decimal) -> int:
+def to_cents(name: str, value: Decimal) -> int:
     if not value.is_finite() or value < 0 or value != value.quantize(_CENT):
         raise ValueError(f"{name} must be a non-negative amount in whole cents, got {value}")
     return int(value / _CENT)
@@ -122,8 +124,8 @@ def _attribute_symbol(
     if not 0 <= executed <= net_qty:
         raise ValueError(f"executed quantity of {symbol} must be an integer in [0, {net_qty}]")
     e = int(executed)
-    commission = _cents(f"commission of {symbol}", ex.commission)
-    fee = _cents(f"fx fee of {symbol}", ex.fx_fee_sek)
+    commission = to_cents(f"commission of {symbol}", ex.commission)
+    fee = to_cents(f"fx fee of {symbol}", ex.fx_fee_sek)
 
     internal: dict[str, int] = {}
     market: dict[str, int] = {}
@@ -137,13 +139,13 @@ def _attribute_symbol(
         else:  # small side (or both sides of a fully netted symbol)
             internal[tid], market[tid] = int(abs(d)), 0
     if large_deltas:
-        alloc = _split(crossed + e, large_deltas)
-        internal_large = _split(crossed, alloc) if crossed else dict.fromkeys(alloc, 0)
+        alloc = largest_remainder(crossed + e, large_deltas)
+        internal_large = largest_remainder(crossed, alloc) if crossed else dict.fromkeys(alloc, 0)
         for tid, a in alloc.items():
             internal[tid], market[tid] = internal_large[tid], a - internal_large[tid]
     market_pos = {t: m for t, m in market.items() if m > 0}
-    comm_parts = _split(commission, market_pos, capped=False) if market_pos else {}
-    fee_parts = _split(fee, market_pos, capped=False) if market_pos else {}
+    comm_parts = largest_remainder(commission, market_pos, capped=False) if market_pos else {}
+    fee_parts = largest_remainder(fee, market_pos, capped=False) if market_pos else {}
 
     # Invariants: internal buys == internal sells == crossed; market sums to E.
     for side in (Side.BUY, Side.SELL):
