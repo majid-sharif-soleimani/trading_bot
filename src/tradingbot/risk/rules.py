@@ -11,6 +11,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from enum import Enum
+from fractions import Fraction
 from types import MappingProxyType
 from typing import TypeGuard
 
@@ -515,8 +516,14 @@ def _validate_inputs(
 
     Zero-net symbols need none of these: rule 6 uses only holdings and deltas.
     """
+    rows: set[tuple[str, str]] = set()
+    sums: dict[str, Fraction] = {}  # exact, whatever the decimal context
     for o in plan.trader_orders:
-        _finite(f"delta of {o.trader_id} in {o.symbol}", o.delta)
+        delta = _finite(f"delta of {o.trader_id} in {o.symbol}", o.delta)
+        if (o.trader_id, o.symbol) in rows:
+            raise ValueError(f"duplicate order of {o.trader_id} in {o.symbol}")
+        rows.add((o.trader_id, o.symbol))
+        sums[o.symbol] = sums.get(o.symbol, Fraction(0)) + Fraction(delta)
     seen: set[str] = set()
     for n in plan.net_orders:
         sym, q = n.symbol, n.quantity
@@ -525,6 +532,8 @@ def _validate_inputs(
         seen.add(sym)
         if not isinstance(q, Decimal) or not q.is_finite() or q <= 0 or q != int(q):
             raise ValueError(f"{sym}: net quantity must be a whole number > 0, got {q!r}")
+        if sums.pop(sym, Fraction(0)) != Fraction(q if n.side is Side.BUY else -q):
+            raise ValueError(f"{sym}: net {n.side.value} {q} differs from its trader deltas")
         for name, table in (("price", prices), ("fx", fx)):
             if sym not in table:
                 raise ValueError(f"{sym}: missing {name}")
@@ -541,6 +550,8 @@ def _validate_inputs(
             raise ValueError(f"{sym}: {mic} trades in {rule.currency}, not {currency}")
         if currency == _SEK and fx[sym] != _ONE:
             raise ValueError(f"{sym}: fx for a SEK instrument must be 1, got {fx[sym]}")
+    if missing := sorted(s for s, total in sums.items() if total):
+        raise ValueError(f"no net order for the trader deltas of {missing}")
 
 
 def _blocked(

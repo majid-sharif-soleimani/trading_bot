@@ -26,6 +26,7 @@ _STRICT = ConfigDict(extra="forbid")
 _ID_RE = r"^[a-z0-9][a-z0-9_-]{0,31}$"  # ledger trader_id is String(64); this is stricter
 _SYMBOL_RE = r"^[A-Z0-9][A-Z0-9._-]{0,31}$"
 _ZERO = Decimal(0)
+UNALLOCATED = "unallocated"  # reserved ledger id for capital that no trader owns
 
 
 class TraderConfigError(ValueError):
@@ -95,6 +96,13 @@ class TraderConfig(BaseModel):
         bad = [x for x in v if not re.fullmatch(_SYMBOL_RE, x)]
         if bad:
             raise ValueError(f"invalid symbols {bad}")
+        return v
+
+    @field_validator("id")
+    @classmethod
+    def _reserved(cls, v: str) -> str:
+        if v == UNALLOCATED:
+            raise ValueError(f"{UNALLOCATED!r} is reserved")
         return v
 
     @model_validator(mode="after")

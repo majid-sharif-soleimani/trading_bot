@@ -38,6 +38,24 @@ class SplitResult:
     cash_credit: Decimal
 
 
+def market_value(
+    positions: Mapping[str, Decimal],
+    cash: Mapping[str, Decimal],
+    instruments: Mapping[str, Instrument],
+    closes: Mapping[str, Decimal],
+    fx_rate: Callable[[str], Decimal],
+) -> Decimal:
+    """Total in SEK, unrounded: positions at `closes` plus cash, at `fx_rate(ccy)`."""
+    with localcontext(Context(prec=28)):
+        total = _ZERO
+        for symbol, qty in positions.items():
+            total += qty * closes[symbol] * fx_rate(instruments[symbol].currency)
+        for ccy, amount in cash.items():
+            if amount:
+                total += amount * fx_rate(ccy)
+        return total
+
+
 class SimBroker:
     def __init__(
         self,
@@ -126,20 +144,31 @@ class SimBroker:
 
     def apply_split(self, symbol: str, ratio: Decimal, previous_close: Decimal) -> SplitResult:
         """Scale the quantity; a fractional remainder is cashed out at previous_close/ratio."""
-        before = self.quantity(symbol)
-        if before <= 0:
-            return SplitResult(before, before, _ZERO)
+        lot = {"": self.quantity(symbol)}
+        return self.apply_split_lots(symbol, ratio, previous_close, lot)[""]
+
+    def apply_split_lots(
+        self, symbol: str, ratio: Decimal, previous_close: Decimal, lots: Mapping[str, Decimal]
+    ) -> dict[str, SplitResult]:
+        """Split each trader's lot on its own: floor and cash-in-lieu per lot."""
+        if sum(lots.values(), _ZERO) != self.quantity(symbol):
+            raise ValueError(f"split {symbol}: lots do not sum to the position")
+        out: dict[str, SplitResult] = {}
         with localcontext(Context(prec=28)):
-            scaled = before * ratio
-            after = scaled.to_integral_value(ROUND_FLOOR)
-            credit = ((scaled - after) * previous_close / ratio).quantize(_CENT, ROUND_HALF_UP)
-        if after:
-            self._positions[symbol] = after
+            for owner, before in lots.items():
+                scaled = before * ratio
+                after = scaled.to_integral_value(ROUND_FLOOR)
+                credit = ((scaled - after) * previous_close / ratio).quantize(_CENT, ROUND_HALF_UP)
+                out[owner] = SplitResult(before, after, credit)
+            after_total = sum((r.quantity_after for r in out.values()), _ZERO)
+            credit_total = sum((r.cash_credit for r in out.values()), _ZERO)
+        if after_total:
+            self._positions[symbol] = after_total
         else:
             self._positions.pop(symbol, None)
-        if credit:
-            self._credit(self._instruments[symbol].currency, credit)
-        return SplitResult(before, after, credit)
+        if credit_total:
+            self._credit(self._instruments[symbol].currency, credit_total)
+        return out
 
     def _credit(self, currency: str, amount: Decimal) -> None:
         self._cash[currency] = self._cash.get(currency, _ZERO) + amount
@@ -147,13 +176,4 @@ class SimBroker:
     def market_value(
         self, closes: Mapping[str, Decimal], fx_rate: Callable[[str], Decimal]
     ) -> Decimal:
-        """Total in SEK, unrounded: positions at `closes` plus cash, at `fx_rate(ccy)`."""
-        with localcontext(Context(prec=28)):
-            total = _ZERO
-            for symbol, qty in self._positions.items():
-                ccy = self._instruments[symbol].currency
-                total += qty * closes[symbol] * fx_rate(ccy)
-            for ccy, amount in self._cash.items():
-                if amount:
-                    total += amount * fx_rate(ccy)
-            return total
+        return market_value(self._positions, self._cash, self._instruments, closes, fx_rate)

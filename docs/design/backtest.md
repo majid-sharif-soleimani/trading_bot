@@ -30,6 +30,17 @@
 - `derive_corporate_actions` must be smoke-tested on a real stored series before Phase 2 runs rely on it.
 - Result: equity curve (value in SEK at carried-forward closes, cash per currency, positions), fills, cash events, order notes (deferred, cancelled, reduced, skipped), decisions, `data_snapshot`.
 
+### Multi-trader engine (T3.6c: `backtest/multi_engine.py`, `multi_books.py`, `multi_fills.py`, `multi_types.py`, `multi_traders.py`)
+
+- `run_multi_backtest` follows `docs/design/multi-trader.md`; same inputs as `run_backtest` plus `EngineTrader`s (id, strategy, symbols, schedule, constant share), `RiskConfig` and a run id. `engine_trader` builds one from a `TraderConfig` and raises if it is disabled or its share changes within the window. A strategy sees only its trader's symbols and positions.
+- Each session: dividends and splits per trader lot, fill the pending orders (`fund`, SimBroker, `attribute`, cent splits), reconcile and value at the close, then risk and decisions for the next open. The last session still runs the target stage (trips are recorded) but plans nothing.
+- Every close `check_targets` first runs on all traders with empty weights: this finds rule 3/4 trips without repeating the rules here. If nothing liquidates, it runs again on the real deciders; only that result (or the liquidation) is recorded, then `check_orders` on carried + new orders. Run key `<run>:<day>`.
+- A tripped trader (rule 3, or all traders under rule 4) decides every session until flat and its strategy is never asked again. Its pending sell in a symbol without a bar today is carried instead of cancelled, because it cannot be replanned: a missing bar only defers an exit. On the trip day itself everything the trader had pending is cancelled, also a partial sell in a symbol without a bar, so that exit slips one session.
+- After a split the re-netted order is sent only if it keeps its side and is at most the approved quantity x ratio; otherwise its market part is dropped (`dropped_after_split`) and the crosses stay. A split of a held symbol whose ratio is not n/d with d dividing 10^8 (e.g. 1:3 reverse) raises.
+- Every session raises unless every trader's cash is >= 0, SimBroker filled each funded order in full, and the books plus `unallocated` equal SimBroker's cash and positions exactly.
+- Notes carry the requested and the filled quantity per trader. Reasons beyond `run_backtest`: `halt_cancelled` (rule 4 trip), `reduced_counterparty` (a sell cut with its crossing buyer), `no_proceeds_alert`, `dropped_by_risk`, `blocked_by_risk`. `funding` sums each trader's requested and funded buys at the open, without symbols that have no bar, are blocked or are dropped by risk, and without buys a split scales to zero shares; a market part dropped after a split counts as requested but unfunded.
+- Parity: one trader, share 1 and limits of 1 give the fills and equity of `run_backtest`, except that rule 7 always drops a buy costing more than its notional (the largest `max_cost_share` is 1) and a sale without proceeds at the decision close.
+
 ### Metrics (T2.5: `backtest/metrics.py`)
 
 - Metrics assume no external cash flows (a deposit or withdrawal would count as P&L). A benchmark series must start at its start value on the backtest's first-session date so the windows match.

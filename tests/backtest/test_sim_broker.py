@@ -66,6 +66,21 @@ def test_split_with_fractional_cash_out() -> None:
     assert b.positions == {"AAA": D(7)} and b.cash["SEK"] == cash_before + D("30.00")
 
 
+def test_split_by_trader_lots_floors_each_lot() -> None:
+    b = broker()
+    buy(b, "AAA", 8, "100")
+    cash_before = b.cash["SEK"]
+    # 5 -> 7 + 0.5 (30.00), 3 -> 4 + 0.5 (30.00); one lot of 8 would give 12 and no cash.
+    res = b.apply_split_lots("AAA", D("1.5"), D("90"), {"a": D(5), "b": D(3)})
+    assert {t: (r.quantity_after, r.cash_credit) for t, r in res.items()} == {
+        "a": (D(7), D("30.00")),
+        "b": (D(4), D("30.00")),
+    }
+    assert b.positions == {"AAA": D(11)} and b.cash["SEK"] == cash_before + D("60.00")
+    with pytest.raises(ValueError, match="lots do not sum"):
+        b.apply_split_lots("AAA", D(2), D("90"), {"a": D(5)})
+
+
 def test_market_value_uses_closes_and_fx() -> None:
     b = broker()
     buy(b, "BBB", 10, "50", "10")

@@ -48,6 +48,12 @@ class NoteReason(StrEnum):
     REDUCED_FOR_CASH = "reduced_for_cash"
     DROPPED_AFTER_SPLIT = "dropped_after_split"
     UNFILLED_AT_END = "unfilled_at_end"
+    # Multi-trader engine only.
+    HALT_CANCELLED = "halt_cancelled"
+    REDUCED_COUNTERPARTY = "reduced_counterparty"  # a sell whose crossing buyer was cut
+    NO_PROCEEDS_ALERT = "no_proceeds_alert"
+    DROPPED_BY_RISK = "dropped_by_risk"
+    BLOCKED_BY_RISK = "blocked_by_risk"
 
 
 @dataclass(frozen=True)
@@ -134,6 +140,31 @@ def decision_sessions(sessions: Sequence[date], schedule: Schedule) -> frozenset
     return frozenset(days)
 
 
+def equity_point(
+    day: date, total: Decimal, cash: dict[str, Decimal], positions: dict[str, Decimal]
+) -> EquityPoint:
+    value = total.quantize(_CENT, ROUND_HALF_UP)
+    return EquityPoint(day, value, MappingProxyType(cash), MappingProxyType(positions))
+
+
+def check_inputs(
+    instruments: Sequence[Instrument],
+    bars: Mapping[str, Sequence[Bar]],
+    sessions: Sequence[date],
+    start: date,
+    end: date,
+) -> tuple[list[date], dict[str, Instrument]]:
+    """The sessions of the window and the instruments by symbol."""
+    if start > end:
+        raise ValueError("start must not be after end")
+    if list(sessions) != sorted(set(sessions)):
+        raise ValueError("sessions must be ascending and unique")
+    by_symbol = {i.symbol: i for i in instruments}
+    if set(bars) != set(by_symbol):
+        raise ValueError("bars must be given for exactly the instruments")
+    return [d for d in sessions if start <= d <= end], by_symbol
+
+
 def run_backtest(
     *,
     strategy: Strategy,
@@ -149,20 +180,13 @@ def run_backtest(
     corporate_actions: Mapping[str, CorporateActions] | None = None,
     data_snapshot: str = "",
 ) -> BacktestResult:
-    if start > end:
-        raise ValueError("start must not be after end")
-    if list(sessions) != sorted(set(sessions)):
-        raise ValueError("sessions must be ascending and unique")
-    days = [d for d in sessions if start <= d <= end]
-    by_symbol = {i.symbol: i for i in instruments}
-    if set(bars) != set(by_symbol):
-        raise ValueError("bars must be given for exactly the instruments")
+    days, by_symbol = check_inputs(instruments, bars, sessions, start, end)
     bar_on = {s: {b.day: b for b in series} for s, series in bars.items()}
     fx = FxTable(fx_rates)
     broker = SimBroker(by_symbol, cost_config, initial_cash_sek)
     snapshot_bars = {s: tuple(series) for s, series in sorted(bars.items())}
     decide_on = decision_sessions(days, schedule)
-    dividends, splits = _index_actions(corporate_actions or {}, days)
+    dividends, splits = index_actions(corporate_actions or {}, days)
 
     equity: list[EquityPoint] = []
     fills: list[Fill] = []
@@ -215,15 +239,8 @@ def run_backtest(
             bar = bar_on[sym].get(day)
             if bar is not None:
                 last_close[sym] = bar.close
-        total = broker.market_value(last_close, _rate_fn(fx, day))
-        equity.append(
-            EquityPoint(
-                day,
-                total.quantize(_CENT, ROUND_HALF_UP),
-                MappingProxyType(broker.cash),
-                MappingProxyType(broker.positions),
-            )
-        )
+        total = broker.market_value(last_close, rate_fn(fx, day))
+        equity.append(equity_point(day, total, broker.cash, broker.positions))
 
         if day in decide_on:
             for o in pending:
@@ -243,7 +260,7 @@ def run_backtest(
     )
 
 
-def _index_actions(
+def index_actions(
     actions: Mapping[str, CorporateActions], days: Sequence[date]
 ) -> tuple[dict[date, list[Dividend]], dict[date, list[Split]]]:
     valid = set(days)
@@ -261,6 +278,14 @@ def _index_actions(
             elif days and days[0] <= s.day <= days[-1]:
                 raise ValueError(f"split {symbol} {s.day} is not a session")
     return dividends, splits
+
+
+def fill_rate(fx: FxTable, currency: str, day: date) -> Decimal:
+    """The fixing of the fill day, else the latest earlier one (logged)."""
+    quote = fx.rate_on(currency, day)
+    if quote.fixing_day != day:
+        log.info("FX %s for %s: using fixing of %s", currency, day, quote.fixing_day)
+    return quote.rate
 
 
 def _fill_pending(
@@ -290,11 +315,9 @@ def _fill_pending(
                 deferred.append(replace(order, noted=True))
             continue
         ccy = by_symbol[order.symbol].currency
-        quote = fx.rate_on(ccy, day)
-        if quote.fixing_day != day:
-            log.info("FX %s for %s: using fixing of %s", ccy, day, quote.fixing_day)
+        rate = fill_rate(fx, ccy, day)
         out = broker.execute_order(
-            order.symbol, order.side, order.quantity, open_price=bar.open, fx_rate=quote.rate
+            order.symbol, order.side, order.quantity, open_price=bar.open, fx_rate=rate
         )
         if out.costs is None:
             reason = (
@@ -314,6 +337,12 @@ def _fill_pending(
     return deferred
 
 
+def scale_shares(quantity: Decimal, ratio: Decimal) -> Decimal:
+    """Pre-split shares in post-split shares, rounded down."""
+    with localcontext(Context(prec=28)):
+        return (quantity * ratio).to_integral_value(ROUND_FLOOR)
+
+
 def _rescale_pending(
     day: date,
     pending: Sequence[_Order],
@@ -327,8 +356,7 @@ def _rescale_pending(
         if o.symbol != symbol:
             out.append(o)
             continue
-        with localcontext(Context(prec=28)):
-            qty = (o.quantity * ratio).to_integral_value(ROUND_FLOOR)
+        qty = scale_shares(o.quantity, ratio)
         if qty > 0:
             out.append(replace(o, quantity=qty))
         else:
@@ -348,7 +376,7 @@ def _size_orders(
     fx_view: FxTable,
 ) -> list[_Order]:
     """Target quantities from raw closes and FX known at `day` only."""
-    value = broker.market_value(last_close, _rate_fn(fx_view, day))
+    value = broker.market_value(last_close, rate_fn(fx_view, day))
     sells: list[_Order] = []
     buys: list[_Order] = []
     for symbol in sorted(by_symbol):
@@ -367,7 +395,7 @@ def _size_orders(
     return sells + buys
 
 
-def _rate_fn(fx: FxTable, day: date) -> Callable[[str], Decimal]:
+def rate_fn(fx: FxTable, day: date) -> Callable[[str], Decimal]:
     def rate(currency: str) -> Decimal:
         return fx.rate_on(currency, day).rate
 

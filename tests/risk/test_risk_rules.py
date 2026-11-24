@@ -450,8 +450,9 @@ def test_rule6_short_delta_in_fully_netted_symbol_blocks_crossing() -> None:
 
 
 def test_rule6_net_sell_above_holdings_blocks_symbol() -> None:
-    p = plan([("a", "AAA", -5)], [("AAA", Side.SELL, 10)])
-    oc = orders(p, holdings={"a": {"AAA": D(5)}})
+    # Every trader delta is covered, but a corrupt short holding makes the total smaller.
+    p = plan([("a", "AAA", -10)], [("AAA", Side.SELL, 10)])
+    oc = orders(p, holdings={"a": {"AAA": D(10)}, "b": {"AAA": D(-5)}})
     assert oc.blocked_symbols == frozenset({"AAA"}) and oc.approved == oc.dropped == ()
     assert [(d.rule, d.details["held_total"]) for d in oc.decisions] == [(RiskRule.LONG_ONLY, "5")]
 
@@ -585,6 +586,25 @@ def test_inputs_validated_for_every_net_order_symbol(
     holdings = {"a": {"AAA": D(5)}}
     with pytest.raises(ValueError, match=match):
         check_orders(status(), SELL_AAA, holdings, prices, fx, instr, D(1), "r", (), COSTS, CFG)
+
+
+@pytest.mark.parametrize(
+    "rows, nets, match",
+    [
+        ([("a", 5), ("a", 5)], [(Side.BUY, 10)], "duplicate order of a in AAA"),
+        ([("a", 5), ("b", 5)], [(Side.BUY, 11)], "AAA: net BUY 11 differs"),
+        ([("a", 5), ("b", -8)], [(Side.BUY, 3)], "AAA: net BUY 3 differs"),
+        ([], [(Side.BUY, 1)], "AAA: net BUY 1 differs"),
+        ([("a", 5)], [], r"no net order for the trader deltas of \['AAA'\]"),
+    ],
+)
+def test_net_orders_must_match_the_trader_deltas(
+    rows: list[tuple[str, int]], nets: list[tuple[Side, int]], match: str
+) -> None:
+    p = plan([(t, "AAA", q) for t, q in rows], [("AAA", side, q) for side, q in nets])
+    with pytest.raises(ValueError, match=match):
+        orders(p, holdings={"b": {"AAA": D(8)}})
+    assert orders(p, st=status(data_complete=False)).halted  # never masks a halt
 
 
 def test_zero_net_symbol_needs_no_market_inputs() -> None:
