@@ -5,8 +5,8 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 3 — Ledger and risk
-- **Current task:** T3.6e
-- **Last updated:** 2026-11-24
+- **Current task:** T3.6i
+- **Last updated:** 2026-11-25
 
 ## Phase status
 
@@ -62,6 +62,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-25 | T3.6e Snapshots, metrics, P&L identity | Migration 0005 `snapshots` (immutable, per scenario, session and trader plus system), written by `store_run(session, result, ids, market)`. `backtest/multi_pnl.py`: daily P&L decomposition from posted lines, exact identity, plus checks of net capital, dividends, average cost, fixing dates and NAV against the engine. `backtest/multi_report.py` `report_run`: per-trader and system metrics through shared `curve_metrics`, funding shortfall, reduced buys, risk counts per (rule, action), trips. Shared `engine.split_close`. 1145 passed incl. DB; Phase 2 backtest report byte-identical. finance-reviewer CHANGES_REQUESTED (net capital unchecked) then APPROVE (20 of 20 mutants killed); eng-reviewer APPROVE twice. Deferred minors: shared pre-trade guard in `decompose_run`, extract its per-day comparison. T3.6f must replace the constant net-capital expectation and pass flow-adjusted input. | this commit |
 | 2026-11-24 | T3.6d Ledger recorder and reconciliation | `backtest/multi_ledger.py`: pure recorder from engine events to postings with deterministic broker ids, and reconciliation folded from posted lines (positions, cash, commissions and FX fees per session, per trader and against SimBroker). `backtest/multi_store.py` `store_run`: instrument and id-length checks, duplicate run refused, `StoreError` with context, risk decisions included. Engine rejects a held 1:1 split. 1043 passed incl. DB. finance-reviewer CHANGES_REQUESTED (tests blind to FX rates of internal fills and splits; code correct) then APPROVE (mutants re-run and caught, goldens recomputed, 264 extra seeds); eng-reviewer APPROVE twice; minor fixes applied. Not representable, raises: cash in lieu of 0.00, removal leaving zero basis (ledger.md). For T3.6i: call `check_broker_id_length` before simulating. | this commit |
 | 2026-11-24 | T3.6h Clip oversized SELLs | `check_orders` approves floor(limit / (close x fx)) shares of a SELL above the order cap (TRIMMED + ALERT), BUYs still rejected; `coordinator/clipping.py` `hold_back` splits seller deltas into today's part and a held remainder that the engine carries to the next close under a new run key. 967 passed incl. DB. finance-reviewer (400 fuzz runs, 481 clips, no violation) and eng-reviewer APPROVE in round 1; minor fixes applied. Known: a foreign tail worth less than the FX minimum can stay unsold (risk.md). Diff over target because of tests. | this commit |
 | 2026-11-24 | T3.6c Multi-trader engine | `backtest/multi_engine.py` with `multi_books.py`, `multi_fills.py`, `multi_types.py`, `multi_traders.py`: per-trader books plus `unallocated`, per-trader pending orders, funding, risk both stages, drawdowns every close, latch and liquidation, exact reconciliation with SimBroker every session. Parity with `run_backtest` (documented exceptions), hand-checked scenario, seeded random runs, look-ahead test. `SimBroker.apply_split_lots`; risk validation rejects repeated trader rows and net orders that differ from their deltas. 926 passed incl. DB; Phase 2 backtest report byte-identical. finance-reviewer (90 look-ahead runs, 550 extra runs, 0 failures) and eng-reviewer APPROVE in round 1; 7 minor fixes applied. Size limit waived by orchestrator. | this commit |

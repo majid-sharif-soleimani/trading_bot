@@ -10,7 +10,9 @@ import pytest
 from multi_helpers import ALL, limits, market
 
 from tradingbot.backtest.engine import BacktestResult, NoteReason, OrderNote, Schedule, run_backtest
+from tradingbot.backtest.metrics import compute_metrics
 from tradingbot.backtest.multi_engine import run_multi_backtest
+from tradingbot.backtest.multi_report import report_run
 from tradingbot.backtest.multi_types import EngineTrader, MultiResult
 from tradingbot.domain.side import Side
 from tradingbot.strategies.registry import build_strategy
@@ -75,6 +77,10 @@ def test_parity(seed: int, case: int) -> None:
         e for e in one.cash_events if e.amount or e.kind == "split"
     )
     assert tuple(d.decision for d in multi.decisions) == one.decisions
+    for rf in (D(0), D("0.03")):
+        report = report_run(multi, risk_free_annual=rf)
+        expected = compute_metrics(one, D("100000.00"), risk_free_annual=rf)
+        assert report.system == report.traders["t"].metrics == expected
     assert multi.trips.system is None and not multi.trips.traders
 
 

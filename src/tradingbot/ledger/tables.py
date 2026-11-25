@@ -1,4 +1,4 @@
-"""ORM tables for the ledger: accounts, events, journal_entries, journal_lines.
+"""ORM tables for the ledger: accounts, events, journal_entries, journal_lines, snapshots.
 
 Conventions
 -----------
@@ -24,11 +24,13 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Identity,
     Index,
     Numeric,
     String,
@@ -203,3 +205,36 @@ class JournalLineRow(Base):
     amount_sek: Mapped[Decimal] = mapped_column(AMOUNT)
     fx_rate_sek: Mapped[Decimal] = mapped_column(RATE)
     quantity: Mapped[Decimal | None] = mapped_column(QUANTITY)
+
+
+class SnapshotRow(Base):
+    """Daily value of one trader (or `unallocated`) at the close; `trader_id` NULL = the system.
+
+    Append-only (triggers from migration 0005). Each value is rounded HALF_UP on its own, so NAV
+    may differ by 0.01 from cash plus positions.
+    """
+
+    __tablename__ = "snapshots"
+    __table_args__ = (
+        UniqueConstraint(
+            "scenario",
+            "snapshot_date",
+            "trader_id",
+            name="uq_snapshots_identity",
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint(f"scenario ~ '{SCENARIO_PATTERN}'", name="scenario_valid"),
+        CheckConstraint("btrim(trader_id) <> ''", name="trader_id_not_empty"),
+        CheckConstraint("abs(nav_sek - cash_sek - positions_sek) <= 0.01", name="nav_is_sum"),
+        CheckConstraint("net_capital_sek <> 'NaN'", name="net_capital_is_number"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    scenario: Mapped[str] = mapped_column(String(64))
+    snapshot_date: Mapped[date] = mapped_column(Date)
+    trader_id: Mapped[str | None] = mapped_column(String(64))
+    nav_sek: Mapped[Decimal] = mapped_column(AMOUNT)
+    cash_sek: Mapped[Decimal] = mapped_column(AMOUNT)
+    positions_sek: Mapped[Decimal] = mapped_column(AMOUNT)
+    net_capital_sek: Mapped[Decimal] = mapped_column(AMOUNT)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

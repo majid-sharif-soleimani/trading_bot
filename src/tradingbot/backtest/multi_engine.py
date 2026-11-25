@@ -28,6 +28,7 @@ from tradingbot.backtest.engine import (
     index_actions,
     rate_fn,
     scale_shares,
+    split_close,
 )
 from tradingbot.backtest.fx import BASE_CURRENCY, FxTable
 from tradingbot.backtest.multi_books import Books, Index
@@ -210,7 +211,7 @@ class _Run:
             if lots:
                 raise ValueError(f"split {symbol} {day}: no previous close")
             return
-        self.last_close[symbol] = prev_close / spl.ratio  # keep valuation split-adjusted
+        self.last_close[symbol] = split_close(prev_close, spl.ratio)
         if lots:
             ratio = _ledger_ratio(spl)
             ccy = self.instruments[symbol].currency

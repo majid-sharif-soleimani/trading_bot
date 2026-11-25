@@ -61,7 +61,7 @@ Position accounts hold cost basis in `amount` (instrument currency) and the shar
 - Fill conversion (optional, same event, foreign instruments only): a second entry with exactly the lines of an FX conversion (BUY sells SEK and buys the instrument currency, SELL the reverse) and the SEK fee in `fx_costs`.
 - Split or reverse split, n new shares per d old: Q′ = Q × n / d must be exact within 8 decimals. Entry 1 closes the old lot and opens the new one on the position account (−basis, −Q and +basis, +Q′), which nets to amount 0 and quantity Q′ − Q; two lines because every entry needs two. Entry 2, only when a fraction F = Q′ − floor(Q′) is left, is cash in lieu L: position −B_f (−F) with B_f = round2(basis × F / Q′) (all basis when F = Q′), cash +L, realized_pnl −(L − B_f). L is required exactly when F > 0. A 1:1 ratio is rejected.
 - A partial removal (sell or cash in lieu) that would leave shares with zero basis (the rounded removed basis equals the whole basis) raises `partial removal would leave zero basis on N shares`. Fills are also cross-checked: the notional must be within 0.01 of round2(price × q), and a conversion's foreign amount must equal N + K (BUY) or N − K (SELL). Quantities in payloads are canonical fixed-point strings without trailing zeros.
-- Known property, follow-up before T3.6 reporting: a closed foreign position keeps a SEK residual, because the FX effect on the holding is valued at each day's rate and is not realised into `fx_result`.
+- Known property: a closed foreign position keeps a SEK residual, because the FX effect on the holding is valued at each day's rate and is not realised into `fx_result`. The FX revaluation below includes it.
 - Reversal: every line negated with its original rate and `amount_sek`. The new entry sets `reverses_entry_id` and has `event_id` NULL (there is no reversal event type). The reason goes in the required description. An entry can be reversed once; reversing a reversal reinstates the original.
 
 ### Backtest runs
@@ -72,6 +72,12 @@ Position accounts hold cost basis in `amount` (instrument currency) and the shar
 - Reconciliation does not cover cost basis, `realized_pnl`, `dividends`, `fx_exchange`, `fx_result`, the split of costs between traders beyond its effect on cash, or any SEK value and rate of a foreign line. Tests pin those.
 - `tradingbot.backtest.multi_store` checks the instrument ids against the stored instruments, reconciles, then writes the postings and the risk decisions under scenario `backtest:<run>` in the caller's top-level transaction. A run id that is already stored raises before anything is written.
 - Not representable, so recording raises and stores nothing: a fractional split lot whose cash in lieu rounds to 0.00 (1 share at 4.00, split 1001:1000), and a partial removal whose rounded basis is the whole basis (1 share at 0.40, split 100:1, then 99 sold).
+
+### Snapshots and the P&L identity
+
+- `snapshots` (migration 0005): NAV, cash, positions and net capital in SEK at each close, per scenario, session and trader, including `unallocated`; `trader_id` NULL is the whole system. Each value is rounded HALF_UP on its own, so NAV may differ by 0.01 from cash plus positions. Rows are unique and append-only. `store_run` takes the engine's market data and writes them in its transaction.
+- `tradingbot.backtest.multi_pnl` (pure) folds the posted lines and values them with bars, splits and fixings. Per trader and session: NAV - net capital = booked P&L (minus `amount_sek` of every account except cash, position and allocated_capital) + FX revaluation (amount x rate - `amount_sek` over foreign cash and positions, closed ones included) + unrealised price gain ((shares x close - cost) x rate). Nothing is rounded, so the identity is checked exactly, which is stricter than 0.01 per foreign account. The system is the sum of the traders and `unallocated`.
+- The identity alone only proves that the entries balance. So it also raises, with run, day and trader, if a foreign line is not at that day's fixing, if a sale or cash in lieu does not remove average cost, or if net capital (the deposited start), booked dividends (the engine's events) or NAV (rounded to 0.01) are not the engine's. Not detected: amounts moved between the other booked kinds of one trader.
 
 ### Main tables
 

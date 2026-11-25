@@ -51,6 +51,13 @@
 - Turnover = (traded SEK / 2) / average portfolio value / years, traded SEK = notional x implied FX (sek_equiv / converted_ccy); the initial buy-in is included.
 - Costs in SEK = commission + slippage cost (x implied FX) + FX fee, per component rounded 0.01 HALF_UP. Cost share = total costs / (net profit + total costs), `None` if that is <= 0.
 
+### Multi-trader report (T3.6e: `backtest/multi_report.py`)
+
+- `report_run` is pure and uses the metrics code above. System metrics: system equity curve and the real market orders. Trader metrics: the trader's equity curve and its attributed parts; a market and an internal part of one order are two trades. `unallocated` has no metrics.
+- An internal part has no costs but counts in turnover at the open like any trade, so the traders' turnover can exceed the system's. The slippage of a market order is split by market shares in cents, like its commission. Traders' SEK costs may differ by cents from the system's, because the FX is implied per part.
+- A trader without starting capital has no metrics (`None`). One without trades has zero trades, turnover and costs, and `None` for undefined ratios.
+- Per trader also: requested and funded buy notional with the shortfall share (`None` without requests), counts of buys reduced and skipped for cash, count of sells noted `dropped_after_split` (a market part lost, or an order scaled to zero shares), and the rule 3 trip date. Per run: risk decisions per (rule, action), only the pairs that occurred, and the rule 4 trip date.
+
 ### Backtest CLI and report (T2.6)
 
 - `tradingbot backtest [--strategy NAME]... [--start] [--end] [--cash] [--schedule] [--symbols] [--params JSON] [--universe] [--costs] [--out]` runs the chosen strategies (default: all three) and the benchmark, then writes one self-contained HTML report (default `reports/backtest.html`) and echoes CAGR, max drawdown and Sharpe per series. Bad input exits non-zero (2 for arguments, 1 for data or run errors).

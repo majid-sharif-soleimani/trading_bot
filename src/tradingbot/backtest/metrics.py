@@ -40,7 +40,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from itertools import pairwise
 
-from tradingbot.backtest.engine import BacktestResult, Fill
+from tradingbot.backtest.engine import BacktestResult, EquityPoint, Fill
 from tradingbot.domain.side import Side
 
 _CTX = Context(prec=50)
@@ -91,11 +91,23 @@ def compute_metrics(
     risk_free_annual: Decimal = _ZERO,
 ) -> Metrics:
     """Metrics of a backtest: equity curve against the initial cash, plus fill statistics."""
-    curve = result.equity_curve
+    return curve_metrics(
+        result.equity_curve, result.fills, initial_cash_sek, risk_free_annual=risk_free_annual
+    )
+
+
+def curve_metrics(
+    curve: Sequence[EquityPoint],
+    fills: Sequence[Fill],
+    initial_cash_sek: Decimal,
+    *,
+    risk_free_annual: Decimal = _ZERO,
+) -> Metrics:
+    """`compute_metrics` for an equity curve that is not a `BacktestResult` (e.g. one trader's)."""
     if not curve:
         raise ValueError("equity curve is empty")
     points = [(p.session, p.total_value_sek) for p in curve]
-    return _compute(curve[0].session, initial_cash_sek, points, result.fills, risk_free_annual)
+    return _compute(curve[0].session, initial_cash_sek, points, fills, risk_free_annual)
 
 
 def value_series_metrics(

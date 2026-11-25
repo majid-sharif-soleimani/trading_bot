@@ -1,14 +1,16 @@
 """Helpers for the ledger recording tests of the multi-trader backtest."""
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal as D
+from typing import Any
 
 from engine_helpers import flat_bars, fx_series, weekdays
 from multi_helpers import ALL, run, series, trader
 
 from tradingbot.backtest.corporate_actions import CorporateActions, Dividend, Split
+from tradingbot.backtest.multi_pnl import MarketData
 from tradingbot.backtest.multi_types import MultiResult
 from tradingbot.domain.market import FxRate
 from tradingbot.ledger.posting import EntryDraft, LineDraft, Posting
@@ -17,6 +19,22 @@ DAYS = weekdays(date(2024, 1, 2), date(2024, 1, 5))  # Tue 2 Jan .. Fri 5 Jan
 D0, D1, D2, D3 = DAYS
 GOLDEN_FX = [*fx_series(DAYS[:2], "10"), *fx_series(DAYS[2:], "10.5")]
 CROSS_FX = [*fx_series(DAYS[:2], "10"), *fx_series([D2], "10.55"), *fx_series([D3], "10.7302")]
+GOLDEN_MARKET = MarketData(
+    {
+        "AAA": series(DAYS, ["100", "100", ("110", "112"), "1792"]),
+        "BBB": flat_bars(DAYS, "50"),
+    },
+    GOLDEN_FX,
+    {
+        "AAA": CorporateActions(splits=(Split("AAA", D3, D("0.0625")),)),
+        "BBB": CorporateActions(dividends=(Dividend("BBB", D2, D("0.4505")),)),
+    },
+)
+CROSS_MARKET = MarketData(
+    {"BBB": series(DAYS, ["10", "10", ("10.01", "10.03"), "80.24"])},
+    CROSS_FX,
+    {"BBB": CorporateActions(splits=(Split("BBB", D3, D("0.125")),))},
+)
 IDS = {inst.symbol: 11 + i for i, inst in enumerate(ALL)}
 
 
@@ -33,14 +51,10 @@ def golden() -> MultiResult:
                          D2: {"AAA": "0.5043", "BBB": "0.4897"}}, "0.3", ["AAA", "BBB"]),
         ],
         DAYS,
-        {"AAA": series(DAYS, ["100", "100", ("110", "112"), "1792"]),
-         "BBB": flat_bars(DAYS, "50")},
+        GOLDEN_MARKET.bars,
         capital="100000.01",
         fx=GOLDEN_FX,
-        actions={
-            "AAA": CorporateActions(splits=(Split("AAA", D3, D("0.0625")),)),
-            "BBB": CorporateActions(dividends=(Dividend("BBB", D2, D("0.4505")),)),
-        },
+        actions=GOLDEN_MARKET.corporate_actions,
     )  # fmt: skip
 
 
@@ -57,11 +71,16 @@ def golden_cross() -> MultiResult:
             trader("c", {D0: {}, D1: {"BBB": "0.05"}, D2: {"BBB": "0.053"}}, "0.25", ["BBB"]),
         ],
         DAYS,
-        {"BBB": series(DAYS, ["10", "10", ("10.01", "10.03"), "80.24"])},
+        CROSS_MARKET.bars,
         capital="8000",
         fx=CROSS_FX,
-        actions={"BBB": CorporateActions(splits=(Split("BBB", D3, D("0.125")),))},
+        actions=CROSS_MARKET.corporate_actions,
     )  # fmt: skip
+
+
+def market_of(data: Mapping[str, Any]) -> MarketData:
+    """The market part of the `run_multi_backtest` arguments."""
+    return MarketData(data["bars"], data["fx_rates"], data["corporate_actions"])
 
 
 def check_rates(drafts: Iterable[EntryDraft], fixings: Sequence[FxRate]) -> int:

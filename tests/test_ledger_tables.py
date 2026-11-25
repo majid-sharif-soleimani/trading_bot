@@ -138,7 +138,7 @@ def test_migration_roundtrip_and_metadata_clean(
                 text("SELECT proname FROM pg_proc WHERE proname LIKE 'ledger\\_%'")
             ).scalars()
         )
-    assert not {"accounts", "events", "journal_entries", "journal_lines"} & tables
+    assert not {"accounts", "events", "journal_entries", "journal_lines", "snapshots"} & tables
     assert funcs == set()
     command.upgrade(cfg, "head")  # upgrade again after a clean downgrade
     command.downgrade(cfg, "base")

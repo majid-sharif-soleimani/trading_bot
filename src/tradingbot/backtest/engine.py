@@ -213,7 +213,7 @@ def run_backtest(
                     raise ValueError(f"split {spl.symbol} {day}: no previous close")
                 continue
             res = broker.apply_split(spl.symbol, spl.ratio, prev_close)
-            last_close[spl.symbol] = prev_close / spl.ratio  # keep valuation split-adjusted
+            last_close[spl.symbol] = split_close(prev_close, spl.ratio)
             pending = _rescale_pending(day, pending, spl.symbol, spl.ratio, notes)
             if res.quantity_before > 0:
                 ccy = by_symbol[spl.symbol].currency
@@ -341,6 +341,12 @@ def scale_shares(quantity: Decimal, ratio: Decimal) -> Decimal:
     """Pre-split shares in post-split shares, rounded down."""
     with localcontext(Context(prec=28)):
         return (quantity * ratio).to_integral_value(ROUND_FLOOR)
+
+
+def split_close(close: Decimal, ratio: Decimal) -> Decimal:
+    """A carried close in post-split shares, which keeps the valuation split-adjusted."""
+    with localcontext(Context(prec=28)):
+        return close / ratio
 
 
 def _rescale_pending(
