@@ -134,7 +134,8 @@ def invoke(
         *args,
     ]
     res = runner.invoke(cli.app, argv)
-    return res.exit_code, res.output, out
+    # typer colours its own errors on GitHub Actions, which splits option names
+    return res.exit_code, re.sub(r"\x1b\[[0-9;]*m", "", res.output), out
 
 
 def direct(
