@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 3 — Ledger and risk
-- **Current task:** T3.7f
+- **Current task:** none (Phase 3 gate FAILED, see Blockers)
 - **Last updated:** 2026-11-25
 
 ## Phase status
@@ -17,7 +17,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
 | 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
 | 2 Backtest | Done | 7/7 | PASS ([review](results/phase-2-gate.md)) |
-| 3 Ledger and risk | In progress | 6/7 | — |
+| 3 Ledger and risk | Blocked | 7/7 | FAILED ([review](results/phase-3-gate.md)) |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
 | 6 Paper trading | Not started | 0/3 | — |
@@ -27,7 +27,12 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 
 ## Blockers
 
-None.
+1. **Phase 3 gate FAILED** (2026-11-25, [review](results/phase-3-gate.md), [report](results/backtest-2026-11-25.md)). Trend and momentum fail at every cash level. Phases 4 to 9 do not start and the bot stays away from real money. The one further batch allowed by the protocol was declined by `decision-maker` before any specification (not run, so not failed); strategy research stops on this data.
+   - The two tested candidates fell well short of the benchmark; nothing has been found that justifies trading real money with the bot. This does not prove the benchmark superior: one history (2011-2026, no 2008), pseudo out-of-sample, unconfirmed costs.
+   - Passive alternative named by the protocol: a low-cost global ETF held outside the bot. It would break the bot's own limits: the benchmark fell about 30% in the window, and larger falls are plausible. 13% a year should not be expected to repeat. Not financial advice; whether and how much to invest is the owner's decision.
+   - Reopen only after at least 12 months of new data (earliest 2027-11-20), with a new protocol committed before any strategy sees data after 2026-11-20.
+
+Work allowed meanwhile: shortfall cause trace (momentum lookback 252, 2016), correction of the bad XMEU and XACT-SVERIGE bars and the quality check, deferred Phase 0-2 findings, IBKR fee research, regular data sync (archive the pinned snapshot first). No strategy runs on new data, no Phase 4 code.
 
 ## Decisions and changes
 
@@ -35,6 +40,10 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-25 | Retry batch declined and forfeited on this data, strategy research stopped; single-ETF returns were viewed for feasibility (logged as a look): the best hindsight 40/40/20 mix gives about 11.2% full and 11.0% OOS before costs against bars of 12.13% and 11.34% (decision-maker, owner may override) | Near-certain fail, and each trial uses up shared data |
+| 2026-11-25 | Gate flags reviewed, no verdict effect; shortfall gets a cause trace, no rerun; rule 4 latch and limits unchanged for any run on this data; re-entry and rule 3/4 ordering are future design questions (decision-maker, owner may override) | The fail stands with and without limits |
+| 2026-11-25 | XMEU (2014-11-06, 2025-10-24) and XACT-SVERIGE (2011-05-23) bad bars found by the gate reviewer stay in the pinned snapshot; correction is maintenance work, not a rerun (orchestrator default) | Verdict unchanged in a patched comparison |
+| 2026-11-25 | Protocol critique for a revision no earlier than 2027-11-20: capped and drawdown-limited strategies against an uncapped benchmark, idle cash at 0, OOS inside a seen window, no Sharpe uncertainty, mostly bull market without 2008, unstressed EUR commissions, trip checks on base parameters only (decision-maker) | Structural, independent of the result |
 | 2026-11-25 | Gate readings fixed before any gate run (`design/gate-protocol.md`, Readings): seven criteria per cash level, non-base trips flagged not scored, train-run shortfalls flagged, not-run criteria shown as such, committed snapshot and clean commit required (decision-maker, owner may override) | Implementation left these open |
 | 2026-11-25 | XACT-SVERIGE 2010-2012 dividends restored from issuer releases in the input layer, before any gate run; protocol amended (decision-maker, owner may override) | Vendor adj_close omits them; issuer archive amounts and raw gaps agree |
 | 2026-11-25 | Gate protocol fixed before any gate run (`design/gate-protocol.md`): five ETFs, 100k headline plus three cash levels, two candidates, numeric criteria, cost stress, one retry batch of at most three candidates, then stop; T3.7 split a-f (decision-maker, owner may override) | Avoid tuning to results; evaluation.md wording is not numeric |
@@ -67,6 +76,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-25 | T3.7f Gate run and report | One run of `tradingbot gate` on commit 1a0f7a7 with the pinned snapshot: 1,684 runs, 12 min, FAILED for trend and momentum at all four cash levels (report and evidence hashes in `results/backtest-2026-11-25.md`). Headline at 100,000 SEK: trend 1.63% CAGR, momentum 2.25%, benchmark 13.13%; monitor runs also fail. finance-reviewer full phase review: GATE FAILED confirmed, all criteria recomputed, no error that could change the verdict; documents CHANGES_REQUESTED (disclosure of a data defect, overclaims, phase 2 item table) then APPROVE. | this commit |
 | 2026-11-25 | T3.7e Gate runner and verdict | `backtest/gate.py` (pure exact verdict, seven criteria, cash-level contiguity, flags), `gate_run.py`, `gate_report.py`, `tradingbot gate` (snapshot and clean-commit guards, read-only, `--show-snapshot`); robustness runs every strategy sub-run through the multi engine with limits and ledger checks, `--symbols`. 1515 passed incl. DB. No real-data run. finance-reviewer CHANGES_REQUESTED (no wrong number; untested wiring) then APPROVE (36 mutants killed, independent verdict equal on 38,000 random cases); eng-reviewer APPROVE twice; minor fixes applied. Full gate about 13 minutes, 1,684 runs on synthetic data. | this commit |
 | 2026-11-25 | T3.7d Real dividends and data correction | Golden test of derived dividends against published XACT Sverige figures (2023, 2025, 2026); `config/supplemental_dividends.yaml` and `backtest/supplemental.py` restore the 2010-2012 dividends in `load_inputs` (required argument, typo-safe, double-count guard, previous-session check, snapshot hash covers it). On stored data (read only, no backtest) the three amounts derive exactly and 17 dividends result. DB loader tests recorded in phase-2-gate.md. 1413 passed incl. DB. finance-reviewer and eng-reviewer CHANGES_REQUESTED (wiring untested, silent typo, optional argument) then APPROVE; minor fixes applied. | this commit |
 | 2026-11-25 | T3.7a-c Gate configs, benchmark start, once retries | `config/gate/*.yaml` pinned by `tests/test_gate_configs.py`; `check_window` requires a benchmark bar on the first session in single, multi and robustness runs, split and fold windows roll forward together (rolls exposed); `once` retries unbought slots in `run_backtest`, each bought once (not in the multi engine, whose configs reject `once`). Trend, momentum and EUNL benchmark on stored data unchanged; buy_and_hold 9.24% / 24.83% -> 9.58% / 26.60% (Phase 2 minors 2 and 6). 1361 passed incl. DB. finance-reviewer (750 comparison runs identical) and eng-reviewer APPROVE in round 1; minor fixes applied. Also fixed the CLI tests that failed in CI for T3.6i and T3.6f (colour codes). | this commit |

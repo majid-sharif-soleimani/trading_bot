@@ -8,7 +8,7 @@ flowchart LR
   P0["✅ 0 Setup 5/5"]:::done
   P1["✅ 1 Data 6/6"]:::done
   P2["✅ 2 Backtest 7/7"]:::done
-  P3["🔄 3 Ledger and risk 6/7"]:::active
+  P3["⛔ 3 Ledger and risk 7/7"]:::blocked
   P4["⬜ 4 IBKR 0/6"]:::todo
   P5["⬜ 5 Dashboard 0/5"]:::todo
   P6["⬜ 6 Paper trading 0/3"]:::todo
@@ -84,7 +84,7 @@ flowchart LR
   classDef blocked fill:#c62828,stroke:#7f0000,color:#ffffff
 ```
 
-## 🔄 3 Ledger and risk
+## ⛔ 3 Ledger and risk
 
 ```mermaid
 flowchart LR
@@ -122,7 +122,7 @@ flowchart LR
   T3_6 -.- T3_6i
   T3_6f["✅ T3.6f"]:::done
   T3_6 -.- T3_6f
-  T3_7["🔄 T3.7 Backtest evaluation"]:::active
+  T3_7["✅ T3.7 Backtest evaluation"]:::done
   T3_7a["✅ T3.7a"]:::done
   T3_7 -.- T3_7a
   T3_7b["✅ T3.7b"]:::done
@@ -133,9 +133,9 @@ flowchart LR
   T3_7 -.- T3_7d
   T3_7e["✅ T3.7e"]:::done
   T3_7 -.- T3_7e
-  T3_7f["🔄 T3.7f"]:::active
+  T3_7f["✅ T3.7f"]:::done
   T3_7 -.- T3_7f
-  G3["⬜ Gate 3"]:::todo
+  G3["⛔ Gate 3"]:::blocked
   T3_1 --> T3_2 --> T3_3 --> T3_4 --> T3_5 --> T3_6 --> T3_7 --> G3
   classDef done fill:#2e7d32,stroke:#1b5e20,color:#ffffff
   classDef active fill:#f9a825,stroke:#e65100,color:#000000,stroke-width:3px
