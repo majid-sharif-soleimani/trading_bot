@@ -41,3 +41,7 @@ CAGR, volatility, Sharpe (over cash), maximum drawdown on month-ends, yearly act
 - **FAILS:** everything else.
 
 Expectation written down now: several SAFER, few or no significant BEATS.
+
+## Amendment after the first run (2026-11-25): data defect, no rule change
+
+The first run's E rows used corrupt Yahoo prices. IS3R, IS3Q and IS3S have daily moves of 20 to 31% in both directions from 2014-10-14 to 2014-11-24, IQQ0 from 2013-02-18 to 2013-04-18 (a mixed price scale), so their start values were wrong. Checks: the 10-year USD return of IS3R from the same data is 14.62% a year against 14.66% published by iShares, so later data is sound; the other series show no such moves and match known yearly returns. Correction, applied mechanically: an ETF starts with the first full month after its last daily move above 15% in its first year (IS3R, IS3Q, IS3S, E1: 2014-12; IQQ0: 2013-05). The first run's numbers are kept in the report. Only the E rows change.
