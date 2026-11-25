@@ -23,8 +23,6 @@ END = pd.Timestamp("2026-10-31")
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
 FRENCH = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
 COST = 0.0025
-# First full month after the corrupt Yahoo start (protocol, amendment).
-CLEAN_START = {"IS3R": "2014-12", "IS3Q": "2014-12", "IS3S": "2014-12", "IQQ0": "2013-05"}
 CRISES = {
     "2000-09..2002-09": ("2000-09", "2002-09"),
     "2007-11..2009-02": ("2007-11", "2009-02"),
@@ -46,9 +44,12 @@ def daily(ticker: str) -> pd.Series:
     quoted = urllib.parse.quote(ticker)
     url = f"{YAHOO}{quoted}?period1=0&period2=1795132800&interval=1d&events=div%2Csplits"
     raw = json.loads(fetch(url, f"yahoo_{quoted}.json"))["chart"]["result"][0]
-    stamps = pd.to_datetime(
-        np.array(raw["timestamp"]) + raw["meta"]["gmtoffset"], unit="s"
-    ).normalize()
+    stamps = (
+        pd.to_datetime(np.array(raw["timestamp"]), unit="s", utc=True)
+        .tz_convert(raw["meta"]["exchangeTimezoneName"])
+        .tz_localize(None)
+        .normalize()
+    )
     adj = raw["indicators"]["adjclose"][0]["adjclose"]
     s = pd.Series(adj, index=stamps, dtype=float).dropna()
     return s[~s.index.duplicated(keep="last")].loc[:END]
@@ -72,10 +73,17 @@ def eur_sek() -> pd.Series:
     return month_end(s)
 
 
+def clean_start(prices: pd.Series) -> pd.Timestamp:
+    """First day of the month after the last daily move above 15% in the first year (protocol)."""
+    moves = prices.pct_change(fill_method=None).loc[: prices.index[0] + pd.DateOffset(years=1)]
+    last = moves[moves.abs() > 0.15].index.max()
+    return pd.Timestamp.min if pd.isna(last) else last + pd.offsets.MonthBegin(1)
+
+
 def monthly_sek(ticker: str) -> pd.Series:
-    value = month_end(daily(ticker)) * eur_sek()
-    returns = value.pct_change(fill_method=None).dropna()
-    return returns.loc[CLEAN_START.get(ticker.removesuffix(".DE"), "1900") :]
+    prices = daily(ticker)
+    returns = (month_end(prices) * eur_sek()).pct_change(fill_method=None).dropna()
+    return returns.loc[clean_start(prices) :]
 
 
 def french(name: str, columns: dict[str, str], section: str | None = None) -> pd.DataFrame:
@@ -186,20 +194,19 @@ def build() -> dict[str, tuple[str, pd.Series, pd.Series, pd.Series, str]]:
     world = 0.6 * stocks["VFINX"] + 0.4 * stocks["VGTSX"]
     methods: dict[str, tuple[str, pd.Series, pd.Series, pd.Series, str]] = {}
 
-    zero = pd.Series(0.0, index=pd.date_range("2000-01-31", END, freq="ME"))  # SEK cash
     etf = {k: monthly_sek(f"{k}.DE") for k in ("EUNL", "IS3R", "IS3Q", "IQQ0", "IS3S")}
     pair = pd.concat({k: etf[k] for k in ("EUNL", "IS3R")}, axis=1).dropna()
     core = run(january({"EUNL": 0.7, "IS3R": 0.3}, pair), pair)
-    methods["E1"] = ("Core + momentum 70/30", core, etf["EUNL"], zero, "2014-12")
+    methods["E1"] = ("Core + momentum 70/30", core, etf["EUNL"], cash, "2014-11")
     for i, (k, name, start) in enumerate(
         (
-            ("IS3R", "Momentum ETF", "2014-12"),
-            ("IS3Q", "Quality ETF", "2014-12"),
-            ("IQQ0", "Minimum volatility ETF", "2013-05"),
-            ("IS3S", "Value ETF", "2014-12"),
+            ("IS3R", "Momentum ETF", "2014-11"),
+            ("IS3Q", "Quality ETF", "2014-11"),
+            ("IQQ0", "Minimum volatility ETF", "2013-01"),
+            ("IS3S", "Value ETF", "2014-11"),
         )
     ):
-        methods[f"E{i + 2}"] = (name, etf[k], etf["EUNL"], zero, start)
+        methods[f"E{i + 2}"] = (name, etf[k], etf["EUNL"], cash, start)
 
     five = us[["VFINX", "VGTSX", "VGSIX", "VFITX", "PCRIX", "cash"]].dropna()
     index = (1 + five.drop(columns="cash")).cumprod()
