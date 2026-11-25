@@ -12,6 +12,7 @@ Default-parameter runs over 2011-01-03..2026-11-20 on all non-benchmark instrume
 - **Window:** 2011-01-03..2026-11-20, data snapshot pinned. 2008 is not covered and is stated as such.
 - **Benchmark:** EUNL buy and hold `once`, same window, cash and costs.
 - **Cash:** headline 100,000 SEK; also 25k, 50k and 250k (neutral levels, not the real budget). Other levels never rescue a fail; a pass applies only at passing levels contiguous with 100k.
+- **Data correction:** XACT-SVERIGE dividends of 18.01 (2010-06-08), 13.90 (2011-06-09) and 14.43 SEK (2012-06-11), missing at the vendor, are added from issuer releases through `config/supplemental_dividends.yaml`; amended 2026-11-25 before any gate run.
 - **Candidates:** trend (window 200) and momentum (lookback 126, skip 0, top_n 3), monthly, share 1, limits from `config/risk.yaml`. Risk-free rate 0; idle cash earns 0.
 - **Cap:** the 40% symbol cap stays. top_n 3 is the smallest N with 1/N <= 0.40, a new hypothesis fixed before the run; top_n 1 is diagnostic only.
 - **Stress costs:** SEK commission minimum 49, slippage 20 bps, FX fee doubled. IBKR fees are unconfirmed, so any pass is provisional.
