@@ -131,9 +131,9 @@ flowchart LR
   T3_7 -.- T3_7c
   T3_7d["✅ T3.7d"]:::done
   T3_7 -.- T3_7d
-  T3_7e["🔄 T3.7e"]:::active
+  T3_7e["✅ T3.7e"]:::done
   T3_7 -.- T3_7e
-  T3_7f["⬜ T3.7f"]:::todo
+  T3_7f["🔄 T3.7f"]:::active
   T3_7 -.- T3_7f
   G3["⬜ Gate 3"]:::todo
   T3_1 --> T3_2 --> T3_3 --> T3_4 --> T3_5 --> T3_6 --> T3_7 --> G3

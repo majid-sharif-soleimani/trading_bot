@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from engine_helpers import cost_config, weekdays
+from multi_helpers import limits
 from run_helpers import BENCH, START, synthetic_inputs
 from test_multi_cli import RISK, TRADERS, write
 from typer.testing import CliRunner
@@ -75,7 +76,7 @@ def multi(inputs: BacktestInputs, start: date, tmp_path: Path) -> MultiBacktest:
 def robust(inputs: BacktestInputs, start: date, split: date | None = None) -> RobustnessResult:
     return run_robustness(inputs, ["buy_and_hold", "trend"], benchmark_symbol="BCH",
                           start=start, end=END, cash=CASH, cost_config=cost_config(), split=split,
-                          train_years=1, test_years=1, grids=GRIDS)  # fmt: skip
+                          risk=limits(), train_years=1, test_years=1, grids=GRIDS)  # fmt: skip
 
 
 @pytest.mark.parametrize("path", [single, one_series, bench, robust])

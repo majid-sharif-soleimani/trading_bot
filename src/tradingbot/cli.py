@@ -2,6 +2,7 @@
 
 import json
 import logging
+import subprocess
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -14,6 +15,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from tradingbot.backtest.costs import CostConfig, load_cost_config
 from tradingbot.backtest.engine import Schedule
+from tradingbot.backtest.gate_report import render_json, render_markdown, verdict_lines
+from tradingbot.backtest.gate_run import (
+    SNAPSHOT_FILE,
+    GateSpec,
+    load_gate_configs,
+    load_snapshot,
+    run_gate,
+    snapshot_text,
+)
 from tradingbot.backtest.inputs import BacktestInputs, load_inputs
 from tradingbot.backtest.multi_html import echo_lines, render_multi_report
 from tradingbot.backtest.multi_run import (
@@ -139,6 +149,7 @@ def quality(
 DEFAULT_BACKTEST_REPORT = Path("reports/backtest.html")
 DEFAULT_COSTS_PATH = Path("config/costs.yaml")
 DEFAULT_SUPPLEMENTAL_PATH = Path("config/supplemental_dividends.yaml")
+DEFAULT_RISK_PATH = Path("config/risk.yaml")
 DEFAULT_START = "2011-01-03"
 
 
@@ -340,6 +351,12 @@ def robustness(
         int, typer.Option("--train-years", help="Walk-forward train years.")
     ] = 5,
     test_years: Annotated[int, typer.Option("--test-years", help="Walk-forward test years.")] = 1,
+    symbols: Annotated[
+        str | None, typer.Option("--symbols", help="Comma list; default non-benchmark universe.")
+    ] = None,
+    risk: Annotated[Path, typer.Option("--risk", help="Risk limits YAML file (enforced).")] = (
+        DEFAULT_RISK_PATH
+    ),
     universe: Annotated[Path, typer.Option("--universe", help="Universe YAML file.")] = (
         DEFAULT_UNIVERSE_PATH
     ),
@@ -348,13 +365,16 @@ def robustness(
         DEFAULT_ROBUSTNESS_REPORT
     ),
 ) -> None:
-    """Out-of-sample split, parameter sweep, walk-forward and crisis periods as an HTML report."""
+    """Out-of-sample split, parameter sweep, walk-forward and crisis periods as an HTML report.
+
+    Every strategy run is one trader with share 1 under the enforced risk limits.
+    """
     names = strategy or ["trend", "momentum"]
     bad = [n for n in names if n not in STRATEGY_NAMES]
     if bad:
         raise _fail(f"unknown strategy {bad[0]!r}; known: {', '.join(STRATEGY_NAMES)}")
-    if cash <= 0:
-        raise _fail("--cash must be positive")
+    if not _whole_cents(cash):
+        raise _fail("--cash must be positive, finite and in whole cents")
     if train_years < 1 or test_years < 1:
         raise _fail("--train-years and --test-years must be at least 1")
     start_day = _parse_day("--start", start)
@@ -362,7 +382,12 @@ def robustness(
     split_day = _parse_day("--split", split) if split else None
     if end_day is not None and start_day > end_day:
         raise _fail("--start must not be after --end")
-    inputs, benchmark, cost_config, end_day = _load_run_inputs(universe, costs, None, end_day)
+    chosen = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else None
+    try:
+        risk_config = load_risk_config(risk)
+    except RiskConfigError as exc:
+        raise _fail(str(exc)) from None
+    inputs, benchmark, cost_config, end_day = _load_run_inputs(universe, costs, chosen, end_day)
     log.info(
         "robustness %s %s..%s cash=%s split=%s train=%s test=%s data_snapshot=%s",
         names,
@@ -383,6 +408,8 @@ def robustness(
             end=end_day,
             cash=cash,
             cost_config=cost_config,
+            risk=risk_config,
+            symbols=chosen,
             split=split_day,
             train_years=train_years,
             test_years=test_years,
@@ -391,7 +418,8 @@ def robustness(
         raise _fail(str(exc), 1) from None
     try:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(render_robustness_report(res, cost_file=costs.name), encoding="utf-8")
+        html = render_robustness_report(res, cost_file=costs.name, risk_file=risk.name)
+        out.write_text(html, encoding="utf-8")
     except OSError as exc:
         raise _fail(f"cannot write report {out}: {exc.strerror}", 1) from None
     sp = res.split
@@ -404,7 +432,6 @@ def robustness(
 
 DEFAULT_MULTI_REPORT = Path("reports/multi_backtest.html")
 DEFAULT_TRADERS_PATH = Path("config/traders.yaml")
-DEFAULT_RISK_PATH = Path("config/risk.yaml")
 
 
 def _multi_fail(message: str, code: int = 2) -> typer.Exit:
@@ -539,5 +566,104 @@ def multi_backtest(
         stored = f"; run {rid} was stored" if store else ""
         raise _multi_fail(f"cannot write report {out}: {exc.strerror}{stored}", 1) from None
     for line in echo_lines(bt):
+        typer.echo(line)
+    typer.echo(f"Report written to {out}")
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+GATE_DIR = Path("config/gate")
+GATE_SPEC = GateSpec()
+DEFAULT_GATE_OUT = Path("reports/gate")
+
+
+def _git(*args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=REPO_ROOT, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def _clean_commit() -> str:
+    """The commit this code and the configs (read relative to the cwd) are at.
+
+    Raises ValueError if it is unknown or anything differs from it: tracked files anywhere,
+    untracked files under src/ and config/ (reports and local notes may be untracked), or a gate
+    config that is not tracked, also if git ignores it.
+    """
+    if Path.cwd().resolve() != REPO_ROOT:
+        raise ValueError("run the gate from the root of the repository")
+    try:
+        commit = _git("rev-parse", "--verify", "HEAD")
+        # Without untracked files: staged and unstaged changes of tracked files only.
+        changed = _git("status", "--porcelain", "--untracked-files=no")
+        # Ignored files (caches) are left out, hence the check of the gate configs below.
+        changed += _git("ls-files", "--others", "--exclude-standard", "--", "src", "config")
+        tracked = _git("ls-files", "-z", "--", GATE_DIR.as_posix()).split("\0")
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise ValueError(f"the git commit is unknown: {type(exc).__name__}") from None
+    read = {p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / GATE_DIR).glob("*.yaml")}
+    if hidden := sorted(read - set(tracked)):
+        raise ValueError(f"gate configs that git does not track: {', '.join(hidden)}")
+    if changed:
+        raise ValueError("the working tree differs from its commit; commit the changes first")
+    return commit
+
+
+@app.command()
+def gate(
+    snapshot: Annotated[
+        str | None,
+        typer.Option("--snapshot", help="Snapshot label as in config/gate/snapshot.yaml."),
+    ] = None,
+    show_snapshot: Annotated[
+        bool,
+        typer.Option("--show-snapshot", help="Only print the stored data as snapshot.yaml."),
+    ] = False,
+    out: Annotated[Path, typer.Option("--out", help="Directory for gate.json and gate.md.")] = (
+        DEFAULT_GATE_OUT
+    ),
+) -> None:
+    """Run the Phase 3 gate (docs/design/gate-protocol.md) and write gate.json and gate.md.
+
+    Window, cash levels, grids and configs are fixed. Exits 0 for any verdict, 1 if it cannot run,
+    also if the working tree is not exactly a commit or snapshot.yaml is not filled in.
+    --show-snapshot loads the data and runs nothing.
+    """
+    if show_snapshot == (snapshot is not None):
+        raise _fail("give exactly one of --snapshot and --show-snapshot", command="gate")
+    commit, pinned = "", None
+    if not show_snapshot:
+        try:
+            commit, pinned = _clean_commit(), load_snapshot(GATE_DIR / SNAPSHOT_FILE)
+        except ValueError as exc:
+            raise _fail(str(exc), 1, "gate") from None
+        if snapshot != pinned.label:
+            raise _fail(f"--snapshot {snapshot} is not the committed {pinned.label}", 1, "gate")
+    try:
+        entries = load_universe(DEFAULT_UNIVERSE_PATH)
+        configs = load_gate_configs(
+            GATE_DIR,
+            [e.instrument.symbol for e in entries],
+            load_cost_config(DEFAULT_COSTS_PATH),
+            load_risk_config(DEFAULT_RISK_PATH),
+        )
+    except (OSError, ValueError) as exc:
+        raise _fail(f"{type(exc).__name__}: {exc}", command="gate") from None
+    inputs, benchmark, _, _ = _load_run_inputs(
+        DEFAULT_UNIVERSE_PATH, DEFAULT_COSTS_PATH, None, GATE_SPEC.end, entries=entries,
+        command="gate",
+    )  # fmt: skip
+    if pinned is None:
+        typer.echo(snapshot_text(inputs, benchmark, configs), nl=False)
+        return
+    try:
+        res = run_gate(inputs, benchmark, configs, snapshot=pinned, spec=GATE_SPEC)
+    except (ValueError, RuntimeError, ArithmeticError) as exc:
+        raise _fail(str(exc), 1, "gate") from None
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "gate.json").write_text(render_json(res, git_commit=commit), encoding="utf-8")
+        (out / "gate.md").write_text(render_markdown(res, git_commit=commit), encoding="utf-8")
+    except OSError as exc:
+        raise _fail(f"cannot write to {out}: {exc.strerror}", 1, "gate") from None
+    for line in verdict_lines(res):
         typer.echo(line)
     typer.echo(f"Report written to {out}")

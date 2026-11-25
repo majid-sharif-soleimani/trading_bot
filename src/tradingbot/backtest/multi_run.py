@@ -84,6 +84,15 @@ class MultiBacktest:
     instrument_ids: Mapping[str, int]
 
 
+def trip_texts(result: MultiResult) -> tuple[str, ...]:
+    """Every rule 3 and 4 trip with its trader and first session."""
+    system = result.trips.system
+    return (
+        *((f"rule 4 system {system}",) if system else ()),
+        *(f"rule 3 {t} {day}" for t, day in sorted(result.trips.traders.items())),
+    )
+
+
 def monitor_config(risk: RiskConfig) -> RiskConfig:
     """The same limits except that neither drawdown rule can trip."""
     return risk.model_copy(
@@ -93,6 +102,60 @@ def monitor_config(risk: RiskConfig) -> RiskConfig:
 
 def traded_symbols(configs: Sequence[TraderConfig]) -> list[str]:
     return sorted({s for c in configs if c.enabled for s in c.universe})
+
+
+def market_data(inputs: BacktestInputs, symbols: Sequence[str]) -> MarketData:
+    return MarketData(
+        {s: inputs.bars[s] for s in symbols},
+        inputs.fx_rates,
+        {s: inputs.corporate_actions[s] for s in symbols},
+    )
+
+
+def run_checked(
+    inputs: BacktestInputs,
+    traders: Sequence[EngineTrader],
+    risk: RiskConfig,
+    *,
+    benchmark_symbol: str,
+    run_id: str,
+    start: date,
+    end: date,
+    cash: Decimal,
+    cost_config: CostConfig,
+    instrument_ids: Mapping[str, int] | None = None,
+) -> RunOutput:
+    """One run, recorded, reconciled and P&L-checked in memory; raises if any check fails.
+
+    Raises before simulating if the benchmark cannot start on the window's first session.
+
+    `instrument_ids` default to synthetic ids, which is fine when nothing is stored.
+    """
+    check_window(inputs, benchmark_symbol, start, end)
+    symbols = sorted({s for t in traders for s in t.symbols})
+    if unknown := sorted(set(symbols) - {i.symbol for i in inputs.instruments}):
+        raise ValueError(f"unknown symbols: {', '.join(unknown)}")
+    ids = instrument_ids or {s: n for n, s in enumerate(symbols, 1)}
+    market = market_data(inputs, symbols)
+    result = run_multi_backtest(
+        traders=traders,
+        risk_config=risk,
+        run_id=run_id,
+        instruments=[i for i in inputs.instruments if i.symbol in symbols],
+        bars=market.bars,
+        fx_rates=inputs.fx_rates,
+        sessions=inputs.sessions,
+        start=start,
+        end=end,
+        initial_cash_sek=cash,
+        cost_config=cost_config,
+        corporate_actions=market.corporate_actions,
+        data_snapshot=inputs.data_snapshot,
+    )
+    entries = [e for p in record_run(result, ids) for e in p.entries]
+    reconcile_run(result, entries, ids)
+    decompose_run(result, entries, ids, market)
+    return RunOutput(result, report_run(result), risk)
 
 
 def run_multi(
@@ -129,37 +192,24 @@ def run_multi(
         check_shares(run_id, [engine_trader(c, start, end) for c in enabled])
     except ValueError as exc:
         raise MultiConfigError(str(exc)) from None
-    check_window(inputs, benchmark_symbol, start, end)
-    market = MarketData(
-        {s: inputs.bars[s] for s in symbols},
-        inputs.fx_rates,
-        {s: inputs.corporate_actions[s] for s in symbols},
-    )
+    market = market_data(inputs, symbols)
 
-    def one(rid: str, limits: RiskConfig) -> RunOutput:
-        traders: list[EngineTrader] = [engine_trader(c, start, end) for c in enabled]
-        result = run_multi_backtest(
-            traders=traders,
-            risk_config=limits,
-            run_id=rid,
-            instruments=[i for i in inputs.instruments if i.symbol in symbols],
-            bars=market.bars,
-            fx_rates=inputs.fx_rates,
-            sessions=inputs.sessions,
+    def one(limits: RiskConfig) -> RunOutput:
+        return run_checked(
+            inputs,
+            [engine_trader(c, start, end) for c in enabled],
+            limits,
+            benchmark_symbol=benchmark_symbol,
+            run_id=run_id,
             start=start,
             end=end,
-            initial_cash_sek=cash,
+            cash=cash,
             cost_config=cost_config,
-            corporate_actions=market.corporate_actions,
-            data_snapshot=inputs.data_snapshot,
+            instrument_ids=ids,
         )
-        entries = [e for p in record_run(result, ids) for e in p.entries]
-        reconcile_run(result, entries, ids)
-        decompose_run(result, entries, ids, market)
-        return RunOutput(result, report_run(result), limits)
 
-    enforced = one(run_id, risk)
-    monitor = one(run_id, monitor_config(risk))  # in memory only, never stored
+    enforced = one(risk)
+    monitor = one(monitor_config(risk))  # in memory only, never stored
     bench = run_benchmark(
         inputs, benchmark_symbol, start=start, end=end, cash=cash, cost_config=cost_config
     )

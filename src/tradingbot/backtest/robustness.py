@@ -1,35 +1,42 @@
 """Robustness tools: out-of-sample split, parameter sweep, walk-forward, crisis periods. Pure.
 
-Every sub-run starts with fresh initial cash on its window start. Strategies warm up on the
-stored history before the window (the inputs hold it). The benchmark always runs over exactly
-the same window, cash and costs. Split and fold windows start on their first session with a
+Every sub-run starts with fresh initial cash on its window start. A strategy is one trader with
+share 1 in the multi-trader engine under the given risk limits; the ledger of every sub-run is
+recorded, reconciled and P&L-checked in memory. Strategies warm up on the stored history before
+the window (the inputs hold it). The benchmark (no limits) always runs over exactly the same
+window, cash and costs. Split and fold windows start on their first session with a
 benchmark bar. No database, clock or network.
 """
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Context as DecimalContext
+from decimal import Decimal, localcontext
 from itertools import product
-from typing import Any
+from typing import Any, Literal
 
 from tradingbot.backtest.costs import CostConfig
+from tradingbot.backtest.engine import EquityPoint, Schedule
 from tradingbot.backtest.inputs import BacktestInputs
 from tradingbot.backtest.metrics import Metrics, value_series_metrics
+from tradingbot.backtest.multi_run import run_checked, trip_texts
+from tradingbot.backtest.multi_types import EngineTrader
 from tradingbot.backtest.run import (
-    BacktestRun,
+    DEFAULT_SCHEDULES,
     SeriesRun,
-    StrategySpec,
+    check_window,
     first_bar_text,
-    run_all,
     run_benchmark,
-    run_series,
 )
+from tradingbot.risk import RiskConfig
+from tradingbot.strategies.registry import build_strategy
 
 log = logging.getLogger(__name__)
 
 Params = Mapping[str, Any]
+Stage = Literal["train", "test"]  # of a walk-forward fold
 Grids = Mapping[str, tuple[Params, ...]]
 
 SPLIT_FRACTION = Decimal("0.7")
@@ -163,6 +170,18 @@ class RobustnessResult:
     walk_forward: tuple[WalkForwardResult, ...]
     crisis: tuple[CrisisRow, ...]
     rolls: tuple[Roll, ...]  # split sides, then folds in order; empty: no window moved
+    symbols: tuple[str, ...]
+    risk: RiskConfig
+    trips: tuple[str, ...]  # rule 3 and 4 trips of all sub-runs
+
+
+@dataclass(frozen=True)
+class SubRun:
+    """One strategy alone over one window."""
+
+    label: str
+    metrics: Metrics
+    curve: tuple[EquityPoint, ...]
 
 
 @dataclass(frozen=True)
@@ -171,7 +190,10 @@ class Context:
     benchmark: str
     cash: Decimal
     costs: CostConfig
+    risk: RiskConfig
+    symbols: tuple[str, ...]
 
+    trips: list[str] = field(default_factory=list)
     _bench_cache: dict[tuple[date, date], SeriesRun] = field(default_factory=dict)
 
     def bench_bars(self) -> BenchmarkBars:
@@ -180,21 +202,31 @@ class Context:
 
     def run_strategy(
         self, name: str, params: Params, start: date, end: date, stage: str = "run"
-    ) -> SeriesRun:
+    ) -> SubRun:
+        what = f"{stage}: strategy {name} params {dict(params)} window {start}..{end}"
         try:
-            return run_series(
+            trader = EngineTrader(
+                name,
+                build_strategy(name, params, self.symbols),
+                self.symbols,
+                DEFAULT_SCHEDULES.get(name, Schedule.MONTHLY),
+                Decimal(1),
+            )
+            out = run_checked(
                 self.inputs,
-                StrategySpec(name, params),
+                [trader],
+                self.risk,
                 benchmark_symbol=self.benchmark,
+                run_id="rob",
                 start=start,
                 end=end,
                 cash=self.cash,
                 cost_config=self.costs,
             )
-        except ValueError as exc:
-            raise ValueError(
-                f"{stage}: strategy {name} params {dict(params)} window {start}..{end}: {exc}"
-            ) from exc
+        except (ValueError, RuntimeError, ArithmeticError) as exc:
+            raise ValueError(f"{what}: {exc}") from exc
+        self.trips.extend(f"{what}: {t}" for t in trip_texts(out.result))
+        return SubRun(name, out.report.system, out.result.equity_curve)
 
     def run_benchmark(self, start: date, end: date) -> SeriesRun:
         """Computed once per window and shared by all strategies."""
@@ -351,26 +383,38 @@ def walk_forward(
     ctx: Context, name: str, grid: tuple[Params, ...], folds: Sequence[Fold]
 ) -> WalkForwardResult:
     log.info("robustness: walk-forward %s, %d folds", name, len(folds))
+    return walk_folds(
+        name,
+        grid,
+        folds,
+        lambda p, window, stage: (
+            ctx.run_strategy(name, p, *window, stage=f"walk-forward {stage}").metrics
+        ),
+        lambda window: ctx.run_benchmark(*window).metrics,
+    )
+
+
+def walk_folds(
+    name: str,
+    grid: tuple[Params, ...],
+    folds: Sequence[Fold],
+    run: Callable[[Params, tuple[date, date], Stage], Metrics],
+    benchmark: Callable[[tuple[date, date]], Metrics],
+) -> WalkForwardResult:
+    """`run` gets the params, the window and the stage."""
     if not grid:
         return WalkForwardResult(name, (), None, None)
     results = []
     for f in folds:
         log.info("robustness: %s fold train %s test %s", name, f.train, f.test)
         # Selection sees the train window only; the test window is run afterwards.
-        chosen = grid[
-            _best(
-                [
-                    ctx.run_strategy(name, p, *f.train, stage="walk-forward train").metrics
-                    for p in grid
-                ]
-            )
-        ]
+        chosen = grid[_best([run(p, f.train, "train") for p in grid])]
         results.append(
             FoldResult(
                 f,
                 chosen,
-                ctx.run_strategy(name, chosen, *f.test, stage="walk-forward test").metrics,
-                ctx.run_benchmark(*f.test).metrics,
+                run(chosen, f.test, "test"),
+                benchmark(f.test),
             )
         )
     return WalkForwardResult(
@@ -384,10 +428,11 @@ def walk_forward(
 def _chain(returns: Sequence[Decimal]) -> Decimal | None:
     if not returns:
         return None
-    total = Decimal(1)
-    for r in returns:
-        total *= 1 + r
-    return total - 1
+    with localcontext(DecimalContext(prec=50)):  # like the metrics
+        total = Decimal(1)
+        for r in returns:
+            total *= 1 + r
+        return total - 1
 
 
 def _reaches(last_session: date, p1: date) -> bool:
@@ -398,11 +443,11 @@ def _reaches(last_session: date, p1: date) -> bool:
 
 
 def crisis_breakdown(
-    run: BacktestRun, periods: Sequence[tuple[str, date, date]] = CRISIS_PERIODS
+    series: Sequence[tuple[str, Sequence[EquityPoint]]],
+    periods: Sequence[tuple[str, date, date]] = CRISIS_PERIODS,
 ) -> tuple[CrisisRow, ...]:
     """Slice the full-window equity curves; the base is the value on the session before."""
-    series = [*run.strategies, run.benchmark]
-    days = [p.session for p in run.benchmark.result.equity_curve]
+    days = [p.session for p in series[0][1]]
     rows = []
     for name, p0, p1 in periods:
         inside = [d for d in days if p0 <= d <= p1]
@@ -410,11 +455,11 @@ def crisis_breakdown(
         rng = (inside[0], inside[-1]) if inside and not covered else None
         stats = []
         if covered:
-            for s in series:
-                curve = [(p.session, p.total_value_sek) for p in s.result.equity_curve]
+            for label, points in series:
+                curve = [(p.session, p.total_value_sek) for p in points]
                 base = [pt for pt in curve if pt[0] < p0][-1]
                 m = value_series_metrics([base, *[pt for pt in curve if p0 <= pt[0] <= p1]])
-                stats.append((s.label, m.total_return, m.max_drawdown))
+                stats.append((label, m.total_return, m.max_drawdown))
         rows.append(CrisisRow(name, p0, p1, covered, rng, tuple(stats)))
     return tuple(rows)
 
@@ -428,12 +473,17 @@ def run_robustness(
     end: date,
     cash: Decimal,
     cost_config: CostConfig,
+    risk: RiskConfig,
+    symbols: Sequence[str] | None = None,
     split: date | None = None,
     train_years: int = 5,
     test_years: int = 1,
     grids: Grids = DEFAULT_GRIDS,
 ) -> RobustnessResult:
-    """Raise ValueError for bad windows, strategies or parameters."""
+    """Raise ValueError for bad windows, strategies, parameters or a failed sub-run.
+
+    `symbols` default to all non-benchmark instruments.
+    """
     log.info(
         "robustness crisis/full run %s..%s cash=%s data_snapshot=%s",
         start,
@@ -441,20 +491,24 @@ def run_robustness(
         cash,
         inputs.data_snapshot,
     )
-    ctx = Context(inputs, benchmark_symbol, cash, cost_config)
-    full = run_all(
-        inputs,
-        [StrategySpec(n) for n in names],
-        benchmark_symbol=benchmark_symbol,
-        start=start,
-        end=end,
-        cash=cash,
-        cost_config=cost_config,
+    if symbols is None:
+        symbols = [i.symbol for i in inputs.instruments if i.symbol != benchmark_symbol]
+    ctx = Context(inputs, benchmark_symbol, cash, cost_config, risk, tuple(sorted(symbols)))
+    check_window(inputs, benchmark_symbol, start, end)
+    full = [ctx.run_strategy(n, {}, start, end, stage="full") for n in names]
+    bench = ctx.run_benchmark(start, end)
+    crisis = crisis_breakdown(
+        [*((s.label, s.curve) for s in full), (bench.label, bench.result.equity_curve)]
     )
     when = split if split is not None else default_split(inputs.sessions, start, end)
     split_result = out_of_sample_split(ctx, names, start, end, when)
     folds = make_folds(inputs.sessions, start, end, train_years, test_years, ctx.bench_bars())
     swept = [n for n in names if n != "buy_and_hold"]
+    sweeps = tuple(
+        parameter_sweep(ctx, n, grids.get(n, ()), split_result.in_sample, split_result.out_sample)
+        for n in swept
+    )
+    walks = tuple(walk_forward(ctx, n, grids.get(n, ()), folds) for n in swept)
     return RobustnessResult(
         start,
         end,
@@ -464,13 +518,11 @@ def run_robustness(
         test_years,
         grids,
         split_result,
-        tuple(
-            parameter_sweep(
-                ctx, n, grids.get(n, ()), split_result.in_sample, split_result.out_sample
-            )
-            for n in swept
-        ),
-        tuple(walk_forward(ctx, n, grids.get(n, ()), folds) for n in swept),
-        crisis_breakdown(full),
+        sweeps,
+        walks,
+        crisis,
         (*split_result.rolls, *(r for f in folds for r in f.rolls)),
+        ctx.symbols,
+        risk,
+        tuple(ctx.trips),
     )

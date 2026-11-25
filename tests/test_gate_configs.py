@@ -30,7 +30,7 @@ FILES: dict[str, Expected] = {
 
 
 def test_every_file_is_pinned() -> None:
-    assert {p.name for p in GATE.iterdir()} == {*FILES, "costs-stress.yaml"}
+    assert {p.name for p in GATE.iterdir()} == {*FILES, "costs-stress.yaml", "snapshot.yaml"}
 
 
 @pytest.mark.parametrize("name", FILES)

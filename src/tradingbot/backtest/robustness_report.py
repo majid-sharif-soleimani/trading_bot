@@ -15,6 +15,11 @@ from tradingbot.backtest.robustness import (
 )
 
 _CAVEATS = (
+    "Every strategy sub-run is one trader with share 1 in the multi-trader engine under the risk "
+    "limits above, with its ledger recorded, reconciled and P&L-checked in memory. After a trip "
+    "the run stays in cash. The benchmark has no limits.",
+    "buy_and_hold decides once, on the first session: a symbol without a bar then is never bought, "
+    "and an order the limits drop is not retried.",
     "Every window starts with fresh initial cash; positions are not carried between windows.",
     "Split and fold windows start on their first session with a benchmark bar, so strategy and "
     "benchmark share the start.",
@@ -145,7 +150,7 @@ def _crisis_section(rows: Sequence[CrisisRow]) -> str:
     return "".join(parts)
 
 
-def render_robustness_report(res: RobustnessResult, *, cost_file: str) -> str:
+def render_robustness_report(res: RobustnessResult, *, cost_file: str, risk_file: str) -> str:
     sp = res.split
     grids = {k: [dict(p) for p in v] for k, v in res.grids.items()}
     header = [
@@ -157,6 +162,8 @@ def render_robustness_report(res: RobustnessResult, *, cost_file: str) -> str:
         ),
         ("Initial cash", f"{money(res.cash)} SEK"),
         ("Cost config", cost_file),
+        ("Symbols", ", ".join(res.symbols)),
+        ("Risk limits", f"{risk_file}, enforced: {json.dumps(res.risk.model_dump(mode='json'))}"),
         ("Data snapshot", res.data_snapshot),
         ("Walk-forward", f"train {_years(res.train_years)}, test {_years(res.test_years)}"),
         ("Grids", json.dumps(grids, sort_keys=True, default=str)),
@@ -176,6 +183,13 @@ def render_robustness_report(res: RobustnessResult, *, cost_file: str) -> str:
         _wf_section(res.walk_forward, res),
         "<h2>Crisis periods</h2>",
         _crisis_section(res.crisis),
+        "<h2>Drawdown trips (rules 3 and 4)</h2>",
+        "<ul>" + "".join(f"<li>{escape(t)}</li>" for t in res.trips or ("None.",)) + "</ul>",
+        "<h2>Rolled windows</h2>",
+        "<ul>"
+        + "".join(f"<li>{r.window}: {r.planned} to {r.start}</li>" for r in res.rolls)
+        + ("" if res.rolls else "<li>None.</li>")
+        + "</ul>",
         "<h2>Assumptions and caveats</h2>",
         "<ul>" + "".join(f"<li>{escape(c)}</li>" for c in _CAVEATS) + "</ul>",
         "</body></html>",

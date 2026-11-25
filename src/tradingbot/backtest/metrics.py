@@ -236,6 +236,11 @@ def _cent(x: Decimal) -> Decimal:
     return x.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
+def annualised(total_return: Decimal, calendar_days: int) -> Decimal | None:
+    with localcontext(_CTX):
+        return _cagr(_ONE, _ONE + total_return, calendar_days)
+
+
 def _cagr(start: Decimal, end: Decimal, calendar_days: int) -> Decimal | None:
     if calendar_days == 0:
         return None
