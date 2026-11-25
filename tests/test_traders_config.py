@@ -140,7 +140,7 @@ def test_duplicate_ids(tmp_path: Path) -> None:
     fails(tmp_path, trader("a", "0.1"), trader("a", "0.2"), match=r"duplicate trader ids: \['a'\]")
 
 
-@pytest.mark.parametrize("bad", ["A", "-a", "a b", "x" * 33, "unallocated"])
+@pytest.mark.parametrize("bad", ["A", "-a", "a b", "x" * 33, "unallocated", "system"])
 def test_bad_id(tmp_path: Path, bad: str) -> None:
     fails(tmp_path, trader(f"'{bad}'"), match=r"trader '.*': id: ")
 

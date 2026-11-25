@@ -118,9 +118,9 @@ flowchart LR
   T3_6 -.- T3_6d
   T3_6e["✅ T3.6e"]:::done
   T3_6 -.- T3_6e
-  T3_6i["🔄 T3.6i"]:::active
+  T3_6i["✅ T3.6i"]:::done
   T3_6 -.- T3_6i
-  T3_6f["⬜ T3.6f"]:::todo
+  T3_6f["🔄 T3.6f"]:::active
   T3_6 -.- T3_6f
   T3_7["⬜ T3.7 Backtest evaluation"]:::todo
   G3["⬜ Gate 3"]:::todo

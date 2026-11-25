@@ -28,8 +28,8 @@ All tasks in this phase need both reviews.
   - [x] T3.6h Clip oversized SELLs over sessions (before T3.6d)
   - [x] T3.6d Ledger recorder and per-session reconciliation from ledger lines
   - [x] T3.6e Snapshots (migration 0005), per-trader and system metrics, P&L identity check
-  - [~] T3.6i Multi-trader CLI and report, enforced and monitor runs (before T3.6f)
-  - [ ] T3.6f Dated allocations and capital transfers
+  - [x] T3.6i Multi-trader CLI and report, enforced and monitor runs (before T3.6f)
+  - [~] T3.6f Dated allocations and capital transfers
 - [ ] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
 
 ## Gate

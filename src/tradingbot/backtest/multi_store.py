@@ -32,9 +32,7 @@ def store_run(
     """
     check_broker_id_length(result.run_id, result.trader_equity, instrument_ids)
     scenario = f"backtest:{result.run_id}"
-    for table in (EventRow, JournalEntryRow, AccountRow, SnapshotRow, RiskRunRow):
-        if session.scalar(select(exists().where(table.scenario == scenario))):
-            raise ValueError(f"scenario {scenario} is already stored; use a new run id")
+    check_not_stored(session, result.run_id)
     _check_instruments(session, result, instrument_ids)
     postings = record_run(result, instrument_ids)
     entries = [e for p in postings for e in p.entries]
@@ -65,6 +63,14 @@ def store_run(
         except (SQLAlchemyError, ValueError) as exc:
             raise StoreError(f"{scenario}: risk run {run.run_key} {run.stage} failed") from exc
     return scenario
+
+
+def check_not_stored(session: Session, run_id: str) -> None:
+    """Raise ValueError if anything is stored under the run's scenario (callable before a run)."""
+    scenario = f"backtest:{run_id}"
+    for table in (EventRow, JournalEntryRow, AccountRow, SnapshotRow, RiskRunRow):
+        if session.scalar(select(exists().where(table.scenario == scenario))):
+            raise ValueError(f"scenario {scenario} is already stored; use a new run id")
 
 
 def _check_instruments(

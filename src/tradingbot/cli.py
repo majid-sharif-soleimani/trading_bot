@@ -8,12 +8,22 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from tradingbot.backtest.costs import CostConfig, load_cost_config
 from tradingbot.backtest.engine import Schedule
 from tradingbot.backtest.inputs import BacktestInputs, load_inputs
+from tradingbot.backtest.multi_html import echo_lines, render_multi_report
+from tradingbot.backtest.multi_run import (
+    MultiConfigError,
+    RunIdTooLongError,
+    default_run_id,
+    run_multi,
+    traded_symbols,
+)
+from tradingbot.backtest.multi_store import StoreError, check_not_stored, store_run
 from tradingbot.backtest.report import render_report
 from tradingbot.backtest.robustness import run_robustness
 from tradingbot.backtest.robustness_report import render_robustness_report
@@ -28,11 +38,19 @@ from tradingbot.data.quality import (
 )
 from tradingbot.data.riksbank import RiksbankFxSource
 from tradingbot.data.sync import SessionFactory, SyncSummary, sync_all
-from tradingbot.data.universe import DEFAULT_UNIVERSE_PATH, UniverseError, load_universe
+from tradingbot.data.tables import InstrumentRow
+from tradingbot.data.universe import (
+    DEFAULT_UNIVERSE_PATH,
+    UniverseEntry,
+    UniverseError,
+    load_universe,
+)
 from tradingbot.data.yahoo import YahooPriceSource
 from tradingbot.db import database_url, make_engine, resolve_password
+from tradingbot.risk.config import RiskConfigError, load_risk_config
 from tradingbot.settings import load_settings
 from tradingbot.strategies.registry import STRATEGY_NAMES
+from tradingbot.traders.config import TraderConfigError, load_traders
 
 log = logging.getLogger(__name__)
 SETTINGS_PATH = Path("config/settings.yaml")
@@ -122,8 +140,8 @@ DEFAULT_COSTS_PATH = Path("config/costs.yaml")
 DEFAULT_START = "2011-01-03"
 
 
-def _fail(message: str, code: int = 2) -> typer.Exit:
-    log.error("backtest failed: %s", message)
+def _fail(message: str, code: int = 2, command: str = "backtest") -> typer.Exit:
+    log.error("%s failed: %s", command, message)
     typer.echo(f"error: {message}", err=True)
     return typer.Exit(code)
 
@@ -148,27 +166,35 @@ def _parse_params(raw: str | None) -> dict[str, Any]:
 
 
 def _load_run_inputs(
-    universe: Path, costs: Path, chosen: list[str] | None, end_day: date | None
+    universe: Path,
+    costs: Path,
+    chosen: list[str] | None,
+    end_day: date | None,
+    *,
+    entries: list[UniverseEntry] | None = None,
+    factory: SessionFactory | None = None,
+    command: str = "backtest",
 ) -> tuple[BacktestInputs, str, CostConfig, date]:
     """Load universe, costs and stored data; return the end day clamped to the stored data."""
     try:
-        entries = load_universe(universe)
+        entries = entries if entries is not None else load_universe(universe)
         cost_config = load_cost_config(costs)
     except (UniverseError, OSError, ValueError) as exc:
-        raise _fail(f"{type(exc).__name__}: {exc}") from None
+        raise _fail(f"{type(exc).__name__}: {exc}", command=command) from None
     benchmark = next((e.instrument.symbol for e in entries if e.benchmark), None)
     if benchmark is None:
-        raise _fail("universe has no benchmark entry")
+        raise _fail("universe has no benchmark entry", command=command)
     unknown = sorted(set(chosen or []) - {e.instrument.symbol for e in entries})
     if unknown:
-        raise _fail(f"--symbols not in the universe: {', '.join(unknown)}")
+        raise _fail(f"--symbols not in the universe: {', '.join(unknown)}", command=command)
     try:
-        with _session_factory()() as session:
+        with (factory or _session_factory())() as session:
             inputs = load_inputs(session, entries, end_day)
     except SQLAlchemyError as exc:
-        raise _fail(f"database error while loading data: {type(exc).__name__}", 1) from None
+        msg = f"database error while loading data: {type(exc).__name__}"
+        raise _fail(msg, 1, command) from None
     except ValueError as exc:
-        raise _fail(str(exc), 1) from None
+        raise _fail(str(exc), 1, command) from None
     if end_day is None:
         end_day = inputs.last_price_day
     elif end_day > inputs.last_price_day:
@@ -358,4 +384,145 @@ def robustness(
     typer.echo(f"Parameter sweep: {sum(len(s.points) for s in res.sweeps)} grid points")
     typer.echo(f"Walk-forward: {sum(len(w.folds) for w in res.walk_forward)} folds")
     typer.echo(f"Crisis periods: {sum(c.covered for c in res.crisis)} of {len(res.crisis)} covered")
+    typer.echo(f"Report written to {out}")
+
+
+DEFAULT_MULTI_REPORT = Path("reports/multi_backtest.html")
+DEFAULT_TRADERS_PATH = Path("config/traders.yaml")
+DEFAULT_RISK_PATH = Path("config/risk.yaml")
+
+
+def _multi_fail(message: str, code: int = 2) -> typer.Exit:
+    return _fail(message, code, "multi-backtest")
+
+
+def _stored_ids(
+    factory: SessionFactory, symbols: list[str], inputs: BacktestInputs, run_id: str
+) -> dict[str, int]:
+    """For `--store`, before simulating: the run id is unused and the instruments are stored."""
+    wanted = {i.symbol: i.exchange for i in inputs.instruments if i.symbol in symbols}
+    try:
+        with factory() as session:
+            rows = session.execute(
+                select(InstrumentRow.id, InstrumentRow.symbol, InstrumentRow.exchange)
+            )
+            found = {r.symbol: r.id for r in rows if wanted.get(r.symbol) == r.exchange}
+            check_not_stored(session, run_id)
+    except SQLAlchemyError as exc:
+        raise _multi_fail(
+            f"database error while checking --store: {type(exc).__name__}", 1
+        ) from None
+    except ValueError as exc:
+        raise _multi_fail(str(exc), 1) from None
+    if missing := sorted(set(wanted) - set(found)):
+        raise _multi_fail(f"instruments not stored: {', '.join(missing)}", 1)
+    return found
+
+
+def _whole_cents(x: Decimal) -> bool:
+    exp = x.normalize().as_tuple().exponent if x.is_finite() else 0
+    return x.is_finite() and x > 0 and isinstance(exp, int) and exp >= -2
+
+
+@app.command("multi-backtest")
+def multi_backtest(
+    traders: Annotated[Path, typer.Option("--traders", help="Traders YAML file.")] = (
+        DEFAULT_TRADERS_PATH
+    ),
+    risk: Annotated[Path, typer.Option("--risk", help="Risk limits YAML file.")] = (
+        DEFAULT_RISK_PATH
+    ),
+    start: Annotated[str, typer.Option("--start", help="First session (YYYY-MM-DD).")] = (
+        DEFAULT_START
+    ),
+    end: Annotated[
+        str | None, typer.Option("--end", help="Last session; default latest stored price day.")
+    ] = None,
+    cash: Annotated[Decimal, typer.Option("--cash", help="Initial cash in SEK.")] = Decimal(
+        "100000"
+    ),
+    universe: Annotated[Path, typer.Option("--universe", help="Universe YAML file.")] = (
+        DEFAULT_UNIVERSE_PATH
+    ),
+    costs: Annotated[Path, typer.Option("--costs", help="Cost config YAML.")] = DEFAULT_COSTS_PATH,
+    out: Annotated[Path, typer.Option("--out", help="HTML report path.")] = DEFAULT_MULTI_REPORT,
+    run_id: Annotated[
+        str | None, typer.Option("--run-id", help="Run id; default a hash of the experiment.")
+    ] = None,
+    store: Annotated[
+        bool, typer.Option("--store", help="Store the enforced run in the database.")
+    ] = False,
+) -> None:
+    """Multi-trader backtest: enforced limits (headline) and a monitor run, as an HTML report."""
+    if not _whole_cents(cash):
+        raise _multi_fail("--cash must be positive, finite and in whole cents")
+    start_day = _parse_day("--start", start)
+    end_day = _parse_day("--end", end) if end else None
+    if end_day is not None and start_day > end_day:
+        raise _multi_fail("--start must not be after --end")
+    try:
+        entries = load_universe(universe)
+        configs = load_traders(traders, [e.instrument.symbol for e in entries]).traders
+        risk_config = load_risk_config(risk)
+    except (UniverseError, TraderConfigError, RiskConfigError, OSError, ValueError) as exc:
+        raise _multi_fail(f"{type(exc).__name__}: {exc}") from None
+    if not any(c.enabled for c in configs):
+        raise _multi_fail("no enabled traders in the traders file")
+    factory = _session_factory()
+    inputs, benchmark, cost_config, end_day = _load_run_inputs(
+        universe, costs, None, end_day, entries=entries, factory=factory, command="multi-backtest"
+    )
+    rid = run_id or default_run_id(
+        start=start_day,
+        end=end_day,
+        cash=cash,
+        traders=configs,
+        risk=risk_config,
+        costs=cost_config,
+        benchmark_symbol=benchmark,
+        data_snapshot=inputs.data_snapshot,
+    )
+    symbols = traded_symbols(configs)
+    ids = _stored_ids(factory, symbols, inputs, rid) if store else None
+    log.info("multi-backtest %s %s..%s cash=%s store=%s", rid, start_day, end_day, cash, store)
+    files = {
+        "Traders": traders.name,
+        "Risk": risk.name,
+        "Universe": universe.name,
+        "Cost config": costs.name,
+    }
+    try:
+        bt = run_multi(
+            inputs, configs, risk_config, benchmark_symbol=benchmark, run_id=rid,
+            start=start_day, end=end_day, cash=cash, cost_config=cost_config, instrument_ids=ids,
+        )  # fmt: skip
+        html = render_multi_report(bt, run_id=rid, files=files)
+    except RunIdTooLongError as exc:
+        hint = "" if run_id else "; pass a shorter --run-id or shorten the trader ids"
+        raise _multi_fail(f"{exc}{hint}") from None
+    except MultiConfigError as exc:
+        raise _multi_fail(str(exc)) from None
+    except (ValueError, RuntimeError, ArithmeticError) as exc:
+        raise _multi_fail(str(exc), 1) from None
+    if store:
+        try:
+            with factory() as session, session.begin():
+                store_run(session, bt.enforced.result, bt.instrument_ids, bt.market)
+        except SQLAlchemyError as exc:
+            raise _multi_fail(
+                f"cannot store run {rid}: database error {type(exc).__name__}", 1
+            ) from None
+        except StoreError as exc:
+            cause = type(exc.__cause__).__name__
+            raise _multi_fail(f"cannot store run {rid}: {exc} ({cause})", 1) from None
+        except (ValueError, RuntimeError) as exc:
+            raise _multi_fail(f"cannot store run {rid}: {exc}", 1) from None
+    try:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(html, encoding="utf-8")
+    except OSError as exc:
+        stored = f"; run {rid} was stored" if store else ""
+        raise _multi_fail(f"cannot write report {out}: {exc.strerror}{stored}", 1) from None
+    for line in echo_lines(bt):
+        typer.echo(line)
     typer.echo(f"Report written to {out}")

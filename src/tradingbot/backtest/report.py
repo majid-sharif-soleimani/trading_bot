@@ -15,8 +15,8 @@ from itertools import cycle
 from tradingbot.backtest.metrics import Metrics
 from tradingbot.backtest.run import BacktestRun, SeriesRun
 
-_COLORS = ("#1f77b4", "#2ca02c", "#9467bd", "#8c564b", "#17becf", "#e377c2")
-_BENCH_COLOR = "#d62728"
+COLORS = ("#1f77b4", "#2ca02c", "#9467bd", "#8c564b", "#17becf", "#e377c2")
+BENCH_COLOR = "#d62728"
 _W, _H, _PAD = Decimal(900), Decimal(300), Decimal(10)
 _NA = "n/a"
 
@@ -60,7 +60,7 @@ def _recovery(m: Metrics) -> str:
     return f"{m.recovery_calendar_days} days ({m.recovery_sessions} sessions)"
 
 
-_ROWS: tuple[tuple[str, Callable[[Metrics], str]], ...] = (
+METRIC_ROWS: tuple[tuple[str, Callable[[Metrics], str]], ...] = (
     ("End value (SEK)", lambda m: money(m.end_value)),
     ("Total return", lambda m: pct(m.total_return)),
     ("CAGR", lambda m: pct(m.cagr)),
@@ -83,12 +83,12 @@ _ROWS: tuple[tuple[str, Callable[[Metrics], str]], ...] = (
 
 def render_report(run: BacktestRun, *, cost_file: str) -> str:
     series = [*run.strategies, run.benchmark]
-    colors = {s.label: c for s, c in zip(run.strategies, cycle(_COLORS), strict=False)}
-    colors[run.benchmark.label] = _BENCH_COLOR
+    colors = {s.label: c for s, c in zip(run.strategies, cycle(COLORS), strict=False)}
+    colors[run.benchmark.label] = BENCH_COLOR
     curves = {
         s.label: [(p.session, p.total_value_sek) for p in s.result.equity_curve] for s in series
     }
-    drawdowns = {label: _drawdown_curve(c, run.cash) for label, c in curves.items()}
+    drawdowns = {label: drawdown_curve(c, run.cash) for label, c in curves.items()}
     parts = [
         "<!DOCTYPE html>",
         '<html lang="en"><head><meta charset="utf-8"><title>Backtest report</title>',
@@ -99,9 +99,9 @@ def render_report(run: BacktestRun, *, cost_file: str) -> str:
         _metrics_table(series),
         "<h2>Equity (SEK)</h2>",
         _legend(series, colors),
-        _chart(curves, colors, "Equity curves in SEK", money),
+        chart(curves, colors, "Equity curves in SEK", money),
         "<h2>Drawdown</h2>",
-        _chart(drawdowns, colors, "Drawdown from running peak", pct),
+        chart(drawdowns, colors, "Drawdown from running peak", pct),
         "<h2>Order notes by reason</h2>",
         _notes_table(series),
         "<h2>Assumptions</h2>",
@@ -133,7 +133,7 @@ def _header(run: BacktestRun, cost_file: str) -> str:
 def _metrics_table(series: Sequence[SeriesRun]) -> str:
     head = "".join(f"<th>{escape(s.label)}</th>" for s in series)
     lines = [f"<tr><th></th>{head}</tr>"]
-    for label, fmt in _ROWS:
+    for label, fmt in METRIC_ROWS:
         cells = "".join(f"<td>{escape(fmt(s.metrics))}</td>" for s in series)
         lines.append(f"<tr><td>{escape(label)}</td>{cells}</tr>")
     return "<table>" + "".join(lines) + "</table>"
@@ -160,7 +160,7 @@ def _legend(series: Sequence[SeriesRun], colors: dict[str, str]) -> str:
     return f"<p>{items}</p>"
 
 
-def _drawdown_curve(
+def drawdown_curve(
     curve: Sequence[tuple[date, Decimal]], initial: Decimal
 ) -> list[tuple[date, Decimal]]:
     peak = initial
@@ -171,7 +171,7 @@ def _drawdown_curve(
     return out
 
 
-def _chart(
+def chart(
     curves: dict[str, list[tuple[date, Decimal]]],
     colors: dict[str, str],
     title: str,

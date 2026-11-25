@@ -27,6 +27,7 @@ _ID_RE = r"^[a-z0-9][a-z0-9_-]{0,31}$"  # ledger trader_id is String(64); this i
 _SYMBOL_RE = r"^[A-Z0-9][A-Z0-9._-]{0,31}$"
 _ZERO = Decimal(0)
 UNALLOCATED = "unallocated"  # reserved ledger id for capital that no trader owns
+SYSTEM = "system"  # reserved: the report row for all capital
 
 
 class TraderConfigError(ValueError):
@@ -101,8 +102,8 @@ class TraderConfig(BaseModel):
     @field_validator("id")
     @classmethod
     def _reserved(cls, v: str) -> str:
-        if v == UNALLOCATED:
-            raise ValueError(f"{UNALLOCATED!r} is reserved")
+        if v in (UNALLOCATED, SYSTEM):
+            raise ValueError(f"{v!r} is reserved")
         return v
 
     @model_validator(mode="after")
