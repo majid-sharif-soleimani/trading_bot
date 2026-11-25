@@ -1,13 +1,13 @@
-# Phase 3 gate data snapshot (docs/design/gate-protocol.md). TEMPLATE: `tradingbot gate` refuses to
-# run until every null is replaced, and only runs from a clean commit that holds the values.
+# Phase 3 gate data snapshot (docs/design/gate-protocol.md). Filled 2026-11-25 before any gate
+# run; `tradingbot gate` only runs from a clean commit that holds these values.
 # label: the snapshot of the stored data up to the window's end, as `tradingbot gate` loads it:
 #   <last day>:bars=<n>:fx=<n>:<hash>; `--snapshot` must be the same text (quote it in YAML).
 # last_bars: the day (YYYY-MM-DD) of the last loaded bar of every gate instrument.
 snapshot:
-  label: null
+  label: "2026-11-20:bars=42560:fx=5500:bd3b0a7a6d6c"
   last_bars:
-    EUNL: null
-    XMEU: null
-    XACT-SVERIGE: null
-    IS3N: null
-    XGLE: null
+    EUNL: 2026-11-20
+    XMEU: 2026-11-20
+    XACT-SVERIGE: 2026-11-20
+    IS3N: 2026-11-20
+    XGLE: 2026-11-20
