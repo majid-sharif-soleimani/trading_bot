@@ -40,6 +40,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-25 | Owner requested an exploratory study of published strategies (`research/strategy-study-protocol.md`), overriding the no-further-tests rule for this study only; gate result unchanged, data after 2026-11-20 untouched | Owner instruction |
 | 2026-11-25 | Retry batch declined and forfeited on this data, strategy research stopped; single-ETF returns were viewed for feasibility (logged as a look): the best hindsight 40/40/20 mix gives about 11.2% full and 11.0% OOS before costs against bars of 12.13% and 11.34% (decision-maker, owner may override) | Near-certain fail, and each trial uses up shared data |
 | 2026-11-25 | Gate flags reviewed, no verdict effect; shortfall gets a cause trace, no rerun; rule 4 latch and limits unchanged for any run on this data; re-entry and rule 3/4 ordering are future design questions (decision-maker, owner may override) | The fail stands with and without limits |
 | 2026-11-25 | XMEU (2014-11-06, 2025-10-24) and XACT-SVERIGE (2011-05-23) bad bars found by the gate reviewer stay in the pinned snapshot; correction is maintenance work, not a rerun (orchestrator default) | Verdict unchanged in a patched comparison |
