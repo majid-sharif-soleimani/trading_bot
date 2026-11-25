@@ -203,7 +203,8 @@ def fake_data(monkeypatch: pytest.MonkeyPatch) -> None:
     entries = [UniverseEntry(i, i.symbol, None, i is BENCH) for i in inputs.instruments]
     monkeypatch.setattr(cli, "_session_factory", lambda: _FakeSession)
     monkeypatch.setattr(cli, "load_universe", lambda path: entries)
-    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end: inputs)
+    monkeypatch.setattr(cli, "_known_symbols", lambda entries: {"XACT-SVERIGE"})
+    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end, supplemental=(): inputs)
 
 
 def invoke(tmp_path: Path, *args: str) -> tuple[int, str, Path]:

@@ -1,0 +1,17 @@
+# Dividends missing from the stored vendor series (Yahoo has none for these ex-dates).
+# Applied only in load_inputs (src/tradingbot/backtest/supplemental.py): adj_close before
+# the ex-date is multiplied by (1 - amount / previous raw close). Stored rows stay untouched.
+# amount is SEK per unit; source is the issuer's release.
+dividends:
+  - symbol: XACT-SVERIGE
+    ex_date: 2010-06-08
+    amount: 18.01
+    source: https://www.xact.se/en/News?year=2010
+  - symbol: XACT-SVERIGE
+    ex_date: 2011-06-09
+    amount: 13.90
+    source: https://www.xact.se/en/News?year=2011
+  - symbol: XACT-SVERIGE
+    ex_date: 2012-06-11
+    amount: 14.43
+    source: https://www.xact.se/en/News?year=2012

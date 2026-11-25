@@ -101,7 +101,8 @@ def fake_data(monkeypatch: pytest.MonkeyPatch) -> None:
     entries = [UniverseEntry(i, i.symbol, None, i is BENCH) for i in inputs.instruments]
     monkeypatch.setattr(cli, "_session_factory", lambda: _FakeSession)
     monkeypatch.setattr(cli, "load_universe", lambda path: entries)
-    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end: inputs)
+    monkeypatch.setattr(cli, "_known_symbols", lambda entries: {"XACT-SVERIGE"})
+    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end, supplemental=(): inputs)
 
 
 def write(tmp_path: Path, text: str = TRADERS, name: str = "traders.yaml") -> Path:
@@ -390,9 +391,10 @@ def test_default_run_id_follows_each_input(tmp_path: Path, monkeypatch: pytest.M
         UniverseEntry(i, i.symbol, None, i.symbol == "AAA") for i in synthetic_inputs().instruments
     ]
     monkeypatch.setattr(cli, "load_universe", lambda path: entries)
+    monkeypatch.setattr(cli, "_known_symbols", lambda entries: {"XACT-SVERIGE"})
     changed["benchmark"] = id_of(tmp_path)
     other = replace(synthetic_inputs(), data_snapshot="2012-03-30:bars=test:other")
-    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end: other)
+    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end, supplemental=(): other)
     changed["snapshot"] = id_of(tmp_path)
     assert len({base, *changed.values()}) == 12, changed
 

@@ -60,6 +60,7 @@ def derive_corporate_actions(
     """
     dividends: list[Dividend] = []
     splits: list[Split] = []
+    # Pin the precision so the derived amounts do not depend on the caller's ambient context.
     with localcontext(Context(prec=28)):
         for prev, cur in pairwise(bars):
             if cur.day <= prev.day:

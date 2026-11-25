@@ -229,7 +229,8 @@ def test_cli_exits_1_without_a_report(
     entries = [UniverseEntry(i, i.symbol, None, i is BENCH) for i in inputs.instruments]
     monkeypatch.setattr(cli, "_session_factory", lambda: FakeSession)
     monkeypatch.setattr(cli, "load_universe", lambda path: entries)
-    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end: inputs)
+    monkeypatch.setattr(cli, "_known_symbols", lambda entries: {"XACT-SVERIGE"})
+    monkeypatch.setattr(cli, "load_inputs", lambda session, e, end, supplemental=(): inputs)
     args = [command, "--start", "2011-01-01", "--costs", str(COSTS), "--out", str(out)]
     if command == "multi-backtest":
         args += ["--traders", str(write(tmp_path, TRADERS)), "--risk", str(RISK)]

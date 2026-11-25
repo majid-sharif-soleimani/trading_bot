@@ -28,6 +28,7 @@ from tradingbot.backtest.report import render_report
 from tradingbot.backtest.robustness import run_robustness
 from tradingbot.backtest.robustness_report import render_robustness_report
 from tradingbot.backtest.run import BacktestRun, StrategySpec, run_all
+from tradingbot.backtest.supplemental import load_supplemental_dividends
 from tradingbot.data.quality import (
     DEFAULT_JUMP_THRESHOLD,
     DEFAULT_REPORT_PATH,
@@ -137,6 +138,7 @@ def quality(
 
 DEFAULT_BACKTEST_REPORT = Path("reports/backtest.html")
 DEFAULT_COSTS_PATH = Path("config/costs.yaml")
+DEFAULT_SUPPLEMENTAL_PATH = Path("config/supplemental_dividends.yaml")
 DEFAULT_START = "2011-01-03"
 
 
@@ -165,6 +167,16 @@ def _parse_params(raw: str | None) -> dict[str, Any]:
     return parsed
 
 
+def _known_symbols(entries: list[UniverseEntry]) -> set[str]:
+    """Symbols a supplemental dividend may name.
+
+    Reads the default universe as well as the run's entries: a known symbol that is not loaded
+    in this run is ignored by load_inputs, anything else is a typo.
+    """
+    known = {e.instrument.symbol for e in entries}
+    return known | {e.instrument.symbol for e in load_universe(DEFAULT_UNIVERSE_PATH)}
+
+
 def _load_run_inputs(
     universe: Path,
     costs: Path,
@@ -179,6 +191,9 @@ def _load_run_inputs(
     try:
         entries = entries if entries is not None else load_universe(universe)
         cost_config = load_cost_config(costs)
+        supplemental = load_supplemental_dividends(
+            DEFAULT_SUPPLEMENTAL_PATH, _known_symbols(entries)
+        )
     except (UniverseError, OSError, ValueError) as exc:
         raise _fail(f"{type(exc).__name__}: {exc}", command=command) from None
     benchmark = next((e.instrument.symbol for e in entries if e.benchmark), None)
@@ -189,7 +204,7 @@ def _load_run_inputs(
         raise _fail(f"--symbols not in the universe: {', '.join(unknown)}", command=command)
     try:
         with (factory or _session_factory())() as session:
-            inputs = load_inputs(session, entries, end_day)
+            inputs = load_inputs(session, entries, end_day, supplemental)
     except SQLAlchemyError as exc:
         msg = f"database error while loading data: {type(exc).__name__}"
         raise _fail(msg, 1, command) from None

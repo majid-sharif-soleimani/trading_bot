@@ -129,9 +129,9 @@ flowchart LR
   T3_7 -.- T3_7b
   T3_7c["✅ T3.7c"]:::done
   T3_7 -.- T3_7c
-  T3_7d["🔄 T3.7d"]:::active
+  T3_7d["✅ T3.7d"]:::done
   T3_7 -.- T3_7d
-  T3_7e["⬜ T3.7e"]:::todo
+  T3_7e["🔄 T3.7e"]:::active
   T3_7 -.- T3_7e
   T3_7f["⬜ T3.7f"]:::todo
   T3_7 -.- T3_7f

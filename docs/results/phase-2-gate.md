@@ -51,3 +51,7 @@ None.
 6. The risk rules (long-only, limits) must be enforced between the strategy target and the broker. Today only `TargetPortfolio` validation checks them.
 7. Check the 2009 SEB-A rights issue (Phase 1 finding 1). Until then, treat SEB-A results from before 2009 as unreliable.
 8. Follow up the deferred engine items: the O(n²) rebuild of `fx.view` and the snapshot per decision, Fraction snapping of split ratios, and a dedicated exception subclass for the no-proceeds skip.
+
+## Addendum 2026-11-25 (Minor 7)
+
+`tests/backtest/test_inputs_db.py` was run against `tradingbot_test`: 5 passed, 0 skipped (2026-11-25; 2 before T3.7d added three). The verdict above is unchanged.

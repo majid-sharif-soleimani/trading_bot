@@ -4,12 +4,14 @@ import hashlib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from tradingbot.backtest.corporate_actions import CorporateActions, derive_corporate_actions
-from tradingbot.data.calendars import trading_days
+from tradingbot.backtest.supplemental import SupplementalDividend, apply_supplemental
+from tradingbot.data.calendars import previous_trading_day, trading_days
 from tradingbot.data.tables import FxRateRow, InstrumentRow, PriceRow
 from tradingbot.data.universe import UniverseEntry
 from tradingbot.domain.market import Bar, FxRate, Instrument
@@ -34,9 +36,16 @@ class BacktestInputs:
 
 
 def load_inputs(
-    session: Session, entries: Sequence[UniverseEntry], end: date | None = None
+    session: Session,
+    entries: Sequence[UniverseEntry],
+    end: date | None,
+    supplemental: Sequence[SupplementalDividend],
 ) -> BacktestInputs:
-    """All stored history up to `end` (default: everything) for the universe entries."""
+    """All stored history up to `end` (default: everything) for the universe entries.
+
+    `supplemental` dividends are applied to adj_close before hashing and derivation; entries
+    for symbols that are not loaded are ignored.
+    """
     instruments = tuple(e.instrument for e in entries)
     bars: dict[str, list[Bar]] = {}
     actions: dict[str, CorporateActions] = {}
@@ -53,9 +62,12 @@ def load_inputs(
         rows = list(session.scalars(stmt))
         if not rows:
             raise InputsError(f"no stored prices for {inst.symbol}; run `tradingbot data sync`")
-        bars[inst.symbol] = [
-            Bar(r.date, r.open, r.high, r.low, r.close, r.adj_close, r.volume) for r in rows
-        ]
+        bars[inst.symbol] = apply_supplemental(
+            [Bar(r.date, r.open, r.high, r.low, r.close, r.adj_close, r.volume) for r in rows],
+            inst.symbol,
+            [x for x in supplemental if end is None or x.ex_date <= end],
+            previous_session=partial(previous_trading_day, inst.exchange),
+        )
         digest.update(f"inst|{inst.symbol}|{inst.exchange}|{inst.currency}\n".encode())
         for b in bars[inst.symbol]:
             digest.update(f"{inst.symbol}|{b.day}|{b.open}|{b.high}|{b.low}|{b.close}|".encode())

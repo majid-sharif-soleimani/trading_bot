@@ -34,8 +34,8 @@ All tasks in this phase need both reviews.
   - [x] T3.7a Gate protocol and fixed configs
   - [x] T3.7b Benchmark bar required on the first session of every window
   - [x] T3.7c `once` retries unbought slots
-  - [~] T3.7d Real dividend golden test, recorded DB loader tests
-  - [ ] T3.7e Robustness through the multi engine with limits, verdict code
+  - [x] T3.7d Real dividend golden test, recorded DB loader tests
+  - [~] T3.7e Robustness through the multi engine with limits, verdict code
   - [ ] T3.7f Gate run and report
 
 ## Gate

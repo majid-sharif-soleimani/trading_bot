@@ -63,5 +63,6 @@ Total understatement is about 7%. Earlier redemptions in 2005 and 2007 added abo
 
 - **Benchmark.** EUNL is the benchmark. Its first bar is 2009-09-25, so any backtest measured against it starts on or after that date.
 - **Distributing fund.** XACT-SVERIGE pays an annual dividend. A backtest uses either `adj_close` (dividends reinvested) or raw close plus cash dividends, never both.
+- **XACT-SVERIGE before 2013-06-12.** The stored series has no dividends before 2013-06-12 (the adjustment factor is constant). The 2010, 2011 and 2012 dividends are restored from the issuer's releases in `config/supplemental_dividends.yaml`, applied in `load_inputs`; 2009 and earlier are not restored; they lie outside all lookbacks of the gate window (from 2011-01-03); runs starting earlier stay understated. Without the restoration, returns would be understated by the missing dividend yield. See the decision recorded in `PROGRESS.md`.
 - **Survivorship and selection bias.** The four stocks (Investor, Volvo, H&M, SEB) were chosen in 2026 because they are large and successful today. Stock-only backtests are therefore biased upwards and are not evidence for gate decisions. Gate decisions rest on the ETFs.
 - **Free data.** Yahoo data is not authoritative. Before real money is used, the history should be cross-checked against a second source, for example IBKR historical data.
