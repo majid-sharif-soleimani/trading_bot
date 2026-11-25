@@ -32,6 +32,10 @@ Each trader alone at share 1, enforced limits. The 50/50 pair is reported and ca
 
 A monitor verdict that differs from enforced, or a funding shortfall above 1%, goes to `decision-maker` and cannot turn a fail into a pass.
 
+## Readings (fixed 2026-11-25 before any gate run)
+
+OOS starts at session index int(0.7 n) of the XSTO sessions. Walk-forward picks by train Sharpe, annualised over first to last test session, the last partial fold counted. All seven criteria hold per cash level; levels must be contiguous with 100k. Criterion 6 ignores trips and criterion 7 covers base parameters and base costs in full and OOS; every other enforced trip (grid, stress, walk-forward train and test) is listed and flagged to `decision-maker` without changing a verdict. Shortfalls are flagged on all enforced runs incl. walk-forward train runs. The monitor is judged on all seven criteria and any difference is flagged. A failed ledger check aborts the gate (exit 1, no report) and is logged in the T3.7f report; a rerun needs unchanged protocol and configs. Criteria that were not run (pair, diagnostics) print "not run", never PASS or FAIL. `gate` refuses a dirty or unknown commit and needs the snapshot label committed beforehand with each instrument's last bar.
+
 ## Order of work
 
 T3.7a this protocol and fixed configs; T3.7b benchmark must have a bar on the window's first session (single, multi, robustness; split and fold windows roll forward and share the start); T3.7c `once` retries unbought slots, each at most once; T3.7d real XACT-SVERIGE dividend golden test and recorded DB loader tests; T3.7e robustness with `--symbols`, every sub-run through the multi engine with enforced limits, and verdict code tested before the runs; T3.7f the run and the report.

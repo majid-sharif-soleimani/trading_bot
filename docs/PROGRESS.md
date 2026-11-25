@@ -35,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-25 | Gate readings fixed before any gate run (`design/gate-protocol.md`, Readings): seven criteria per cash level, non-base trips flagged not scored, train-run shortfalls flagged, not-run criteria shown as such, committed snapshot and clean commit required (decision-maker, owner may override) | Implementation left these open |
 | 2026-11-25 | XACT-SVERIGE 2010-2012 dividends restored from issuer releases in the input layer, before any gate run; protocol amended (decision-maker, owner may override) | Vendor adj_close omits them; issuer archive amounts and raw gaps agree |
 | 2026-11-25 | Gate protocol fixed before any gate run (`design/gate-protocol.md`): five ETFs, 100k headline plus three cash levels, two candidates, numeric criteria, cost stress, one retry batch of at most three candidates, then stop; T3.7 split a-f (decision-maker, owner may override) | Avoid tuning to results; evaluation.md wording is not numeric |
 | 2026-11-25 | T3.6f share-change readings confirmed; share 0 replans until flat; flow-adjusted returns are 0 below 100 SEK with sessions counted; gate uses constant-share runs, same-window benchmark otherwise; contracts budget text corrected (decision-maker, owner may override) | Design left these open |
