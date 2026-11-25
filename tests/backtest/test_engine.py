@@ -77,8 +77,10 @@ def test_once_trades_only_on_first_decision() -> None:
 
 
 def test_stale_bar_on_decision_day_means_no_order() -> None:
-    # AAA has no bar on the first session: no order despite a 50 % target.
-    r = run({"AAA": D("0.5")}, {"AAA": flat("100", skip={DAYS[0]})}, Schedule.ONCE, [AAA])
+    # AAA has no bar on the month-end decision session: no order despite a 50 % target.
+    bars = {"AAA": flat("100", skip={DAYS[0], DAYS[2]})}
+    r = run({"AAA": D("0.5")}, bars, Schedule.MONTHLY, [AAA])
+    assert [d.as_of for d in r.decisions] == [DAYS[0], DAYS[2]]
     assert r.fills == ()
 
 

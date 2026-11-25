@@ -2,7 +2,8 @@
 
 Every sub-run starts with fresh initial cash on its window start. Strategies warm up on the
 stored history before the window (the inputs hold it). The benchmark always runs over exactly
-the same window, cash and costs. No database, clock or network.
+the same window, cash and costs. Split and fold windows start on their first session with a
+benchmark bar. No database, clock or network.
 """
 
 import logging
@@ -20,6 +21,7 @@ from tradingbot.backtest.run import (
     BacktestRun,
     SeriesRun,
     StrategySpec,
+    first_bar_text,
     run_all,
     run_benchmark,
     run_series,
@@ -49,6 +51,40 @@ CRISIS_PERIODS: tuple[tuple[str, date, date], ...] = (
 
 
 @dataclass(frozen=True)
+class Roll:
+    """A window that starts later than planned: no benchmark bar on its first session."""
+
+    window: str
+    planned: date
+    start: date
+
+
+@dataclass(frozen=True)
+class BenchmarkBars:
+    symbol: str
+    days: frozenset[date]
+
+    def usable(self, window: Sequence[date]) -> list[date]:
+        """The window from its first session with a benchmark bar on; may be empty."""
+        first = next((d for d in window if d in self.days), None)
+        return [d for d in window if first is not None and d >= first]
+
+    def roll(self, name: str, window: Sequence[date]) -> tuple[list[date], tuple[Roll, ...]]:
+        """`usable`, with the roll if any. Raise if rolling leaves too few sessions."""
+        kept = self.usable(window)
+        if len(kept) == len(window):
+            return kept, ()
+        what = f"{name} window {window[0]}..{window[-1]}: benchmark {self.symbol} has no bar on "
+        what += f"{window[0]}; {first_bar_text(self.days)}"
+        if len(kept) < MIN_TAIL_SESSIONS:
+            raise ValueError(
+                f"{what}; {len(kept)} sessions are left, at least {MIN_TAIL_SESSIONS} are needed"
+            )
+        log.info("robustness: %s; the window starts on %s", what, kept[0])
+        return kept, (Roll(name, window[0], kept[0]),)
+
+
+@dataclass(frozen=True)
 class SplitRow:
     label: str
     in_sample: Metrics
@@ -61,6 +97,7 @@ class SplitResult:
     in_sample: tuple[date, date]
     out_sample: tuple[date, date]
     rows: tuple[SplitRow, ...]  # strategies, then the benchmark
+    rolls: tuple[Roll, ...]
 
 
 @dataclass(frozen=True)
@@ -83,6 +120,7 @@ class SweepResult:
 class Fold:
     train: tuple[date, date]
     test: tuple[date, date]
+    rolls: tuple[Roll, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,6 +162,7 @@ class RobustnessResult:
     sweeps: tuple[SweepResult, ...]
     walk_forward: tuple[WalkForwardResult, ...]
     crisis: tuple[CrisisRow, ...]
+    rolls: tuple[Roll, ...]  # split sides, then folds in order; empty: no window moved
 
 
 @dataclass(frozen=True)
@@ -134,6 +173,10 @@ class Context:
     costs: CostConfig
 
     _bench_cache: dict[tuple[date, date], SeriesRun] = field(default_factory=dict)
+
+    def bench_bars(self) -> BenchmarkBars:
+        days = frozenset(b.day for b in self.inputs.bars[self.benchmark])
+        return BenchmarkBars(self.benchmark, days)
 
     def run_strategy(
         self, name: str, params: Params, start: date, end: date, stage: str = "run"
@@ -184,20 +227,26 @@ def _window_sessions(sessions: Sequence[date], first: date, last: date) -> list[
 
 
 def split_windows(
-    sessions: Sequence[date], start: date, end: date, split: date
-) -> tuple[tuple[date, date], tuple[date, date]]:
-    """In-sample [first, last session before split] and out-of-sample [split, last]."""
+    sessions: Sequence[date], start: date, end: date, split: date, bench: BenchmarkBars
+) -> tuple[tuple[date, date], tuple[date, date], tuple[Roll, ...]]:
+    """In-sample [first, last session before split] and out-of-sample [split, last].
+
+    Both starts roll forward to a session with a benchmark bar; the in-sample end does not
+    move. Raise if a rolled side is too short.
+    """
     before = _window_sessions(sessions, start, split - timedelta(days=1))
     after = _window_sessions(sessions, split, end)
     if not before or not after:
         raise ValueError(f"split {split} leaves no sessions on one side within {start}..{end}")
-    return (before[0], before[-1]), (after[0], after[-1])
+    before, rolls = bench.roll("in-sample", before)
+    after, more = bench.roll("out-of-sample", after)
+    return (before[0], before[-1]), (after[0], after[-1]), rolls + more
 
 
 def out_of_sample_split(
     ctx: Context, names: Sequence[str], start: date, end: date, split: date
 ) -> SplitResult:
-    ins, oos = split_windows(ctx.inputs.sessions, start, end, split)
+    ins, oos, rolls = split_windows(ctx.inputs.sessions, start, end, split, ctx.bench_bars())
     log.info("robustness: out-of-sample split %s (IS %s, OOS %s)", split, ins, oos)
     rows = [
         SplitRow(
@@ -208,7 +257,8 @@ def out_of_sample_split(
         for n in names
     ]
     b_in, b_out = ctx.run_benchmark(*ins), ctx.run_benchmark(*oos)
-    return SplitResult(split, ins, oos, (*rows, SplitRow(b_in.label, b_in.metrics, b_out.metrics)))
+    bench = SplitRow(b_in.label, b_in.metrics, b_out.metrics)
+    return SplitResult(split, ins, oos, (*rows, bench), rolls)
 
 
 def parameter_sweep(
@@ -248,11 +298,18 @@ def _add_years(d: date, years: int) -> date:
 
 
 def make_folds(
-    sessions: Sequence[date], start: date, end: date, train_years: int, test_years: int
+    sessions: Sequence[date],
+    start: date,
+    end: date,
+    train_years: int,
+    test_years: int,
+    bench: BenchmarkBars,
 ) -> list[Fold]:
     """Rolling calendar-year folds clipped to sessions; step = test length.
 
-    A final partial test fold is kept only with at least MIN_TAIL_SESSIONS sessions.
+    Train and test starts roll forward to a session with a benchmark bar; a rolled train window
+    or complete test fold that is too short raises. A final partial test fold is kept only with at
+    least MIN_TAIL_SESSIONS sessions, counted after rolling, else dropped.
     """
     if train_years < 1 or test_years < 1:
         raise ValueError("train and test years must be at least 1")
@@ -267,9 +324,13 @@ def make_folds(
         if not train or not test:
             break
         complete = end >= t2 - timedelta(days=1)
-        if not complete and len(test) < MIN_TAIL_SESSIONS:
+        # One check for a tail that is short as planned, after rolling, or without any benchmark
+        # bar: dropped, and before `roll`, which raises for a complete fold in the last two cases.
+        if not complete and len(bench.usable(test)) < MIN_TAIL_SESSIONS:
             break
-        folds.append(Fold((train[0], train[-1]), (test[0], test[-1])))
+        train, rolls = bench.roll(f"fold {k + 1} train", train)
+        test, more = bench.roll(f"fold {k + 1} test", test)
+        folds.append(Fold((train[0], train[-1]), (test[0], test[-1]), rolls + more))
         if not complete:
             break
         k += 1
@@ -392,7 +453,7 @@ def run_robustness(
     )
     when = split if split is not None else default_split(inputs.sessions, start, end)
     split_result = out_of_sample_split(ctx, names, start, end, when)
-    folds = make_folds(inputs.sessions, start, end, train_years, test_years)
+    folds = make_folds(inputs.sessions, start, end, train_years, test_years, ctx.bench_bars())
     swept = [n for n in names if n != "buy_and_hold"]
     return RobustnessResult(
         start,
@@ -411,4 +472,5 @@ def run_robustness(
         ),
         tuple(walk_forward(ctx, n, grids.get(n, ()), folds) for n in swept),
         crisis_breakdown(full),
+        (*split_result.rolls, *(r for f in folds for r in f.rolls)),
     )

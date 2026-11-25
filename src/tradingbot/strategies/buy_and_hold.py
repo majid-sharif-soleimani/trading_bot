@@ -53,12 +53,11 @@ class BuyAndHold:
     def target_weights(
         self, as_of: date, market: MarketSnapshot, positions: PositionsView
     ) -> TargetPortfolio:
-        """Fixed weights, the same targets every time: the engine must trade this once,
-        not on a periodic rebalance. A symbol with no bar yet gets none (cash); a stale
+        """Fixed weights, the same targets every time: the engine must trade this once
+        (schedule `once` buys each symbol when it becomes tradable), not on a periodic
+        rebalance. A symbol with no bar yet gets none (its share stays cash); a stale
         symbol still gets its target, so the engine must enforce "do not trade" on
-        missing bars.
-
-        Fixed weights; symbols without a bar yet get none (their share stays cash)."""
+        missing bars."""
         check_as_of(as_of, market)
         return TargetPortfolio(
             {s: w for s, w in self._weights.items() if w > 0 and history(market, s)}

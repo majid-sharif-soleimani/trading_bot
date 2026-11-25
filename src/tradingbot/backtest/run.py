@@ -1,6 +1,7 @@
 """Run strategies and the buy-and-hold benchmark over the same sessions, cash and costs. Pure."""
 
-from collections.abc import Mapping, Sequence
+from bisect import bisect_left
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -58,7 +59,7 @@ def run_all(
     cost_config: CostConfig,
 ) -> BacktestRun:
     """Raise ValueError for unknown symbols or strategies, bad params or an empty period."""
-    _check_window(inputs, benchmark_symbol, start, end)
+    check_window(inputs, benchmark_symbol, start, end)
     runs = [
         run_series(
             inputs,
@@ -77,11 +78,28 @@ def run_all(
     return BacktestRun(start, end, cash, inputs.data_snapshot, tuple(runs), bench)
 
 
-def _check_window(inputs: BacktestInputs, benchmark_symbol: str, start: date, end: date) -> None:
+def check_window(inputs: BacktestInputs, benchmark_symbol: str, start: date, end: date) -> None:
+    """Raise for an unknown benchmark, an empty window, or a first session without a benchmark bar.
+
+    `once` would otherwise buy the benchmark later than the window starts. Nothing is shifted here.
+    """
     if benchmark_symbol not in {i.symbol for i in inputs.instruments}:
         raise ValueError(f"benchmark {benchmark_symbol!r} is not in the universe")
-    if not any(start <= d <= end for d in inputs.sessions):
+    i = bisect_left(inputs.sessions, start)
+    if i == len(inputs.sessions) or inputs.sessions[i] > end:
         raise ValueError(f"no trading sessions between {start} and {end}")
+    first = inputs.sessions[i]
+    bars = inputs.bars[benchmark_symbol]
+    k = bisect_left(bars, first, key=lambda b: b.day)
+    if k == len(bars) or bars[k].day != first:
+        raise ValueError(
+            f"benchmark {benchmark_symbol} has no bar on {first}, the first session of the window "
+            f"with start {start}; {first_bar_text([b.day for b in bars])}"
+        )
+
+
+def first_bar_text(days: Collection[date]) -> str:
+    return f"its first stored bar is {min(days)}" if days else "it has no stored bars"
 
 
 def run_series(
@@ -95,7 +113,7 @@ def run_series(
     cost_config: CostConfig,
 ) -> SeriesRun:
     """One strategy over one window with fresh cash. Raise ValueError as `run_all` does."""
-    _check_window(inputs, benchmark_symbol, start, end)
+    check_window(inputs, benchmark_symbol, start, end)
     default_symbols = sorted({i.symbol for i in inputs.instruments} - {benchmark_symbol})
     sched = spec.schedule or DEFAULT_SCHEDULES.get(spec.name, Schedule.MONTHLY)
     syms = sorted(spec.symbols) if spec.symbols is not None else default_symbols
@@ -113,7 +131,7 @@ def run_benchmark(
     cost_config: CostConfig,
 ) -> SeriesRun:
     """Buy and hold of the benchmark instrument over the same kind of window."""
-    _check_window(inputs, benchmark_symbol, start, end)
+    check_window(inputs, benchmark_symbol, start, end)
     window = _Window(start, end, cash, cost_config)
     label = f"benchmark ({benchmark_symbol})"
     return _run_one(inputs, window, label, "buy_and_hold", {}, Schedule.ONCE, [benchmark_symbol])

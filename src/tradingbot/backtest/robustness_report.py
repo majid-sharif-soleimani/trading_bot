@@ -16,6 +16,8 @@ from tradingbot.backtest.robustness import (
 
 _CAVEATS = (
     "Every window starts with fresh initial cash; positions are not carried between windows.",
+    "Split and fold windows start on their first session with a benchmark bar, so strategy and "
+    "benchmark share the start.",
     "The out-of-sample window is fixed before looking at results; do not move the split after.",
     "Grids are small on purpose; a wide grid mostly finds noise.",
     "Crisis periods outside the loaded data are shown as not covered, never truncated.",

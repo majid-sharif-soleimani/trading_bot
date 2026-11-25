@@ -418,7 +418,7 @@ def test_long_default_id_hint(tmp_path: Path) -> None:
         (TRADERS, ["--cash", "Infinity"], 2, "--cash"),
         (TRADERS, ["--cash", "NaN"], 2, "--cash"),
         (TRADERS, ["--start", "2012-01-01", "--end", "2011-01-01"], 2, "--start"),
-        (TRADERS, ["--start", "2030-01-01", "--end", "2030-02-01"], 1, "after end"),
+        (TRADERS, ["--start", "2030-01-01", "--end", "2030-02-01"], 1, "no trading sessions"),
     ],
 )
 def test_errors(tmp_path: Path, text: str, args: list[str], code: int, message: str) -> None:

@@ -7,7 +7,7 @@ FX fixing for the fill day. No database, clock or network. See docs/design/backt
 
 import logging
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Context, Decimal, localcontext
 from enum import Enum, StrEnum
@@ -121,6 +121,41 @@ class _Order:
     noted: bool = False  # a deferral is noted once
 
 
+@dataclass
+class _OnceSlots:
+    """The unbought slots of `once`; rules in docs/design/backtest.md.
+
+    A symbol goes unasked -> open -> bought (or from unasked to never bought). Each weight is
+    taken on the day the symbol is asked for, so weights are assumed not to depend on the date.
+    `decisions` record the full target, but only the fresh symbols of that day are acted on.
+    """
+
+    unasked: set[str]  # no session with a bar yet, so the strategy's choice is open
+    open: dict[str, Decimal] = field(default_factory=dict)  # wanted but not bought: the weight
+    skipped: set[str] = field(default_factory=set)  # a skip for cash is noted once per slot
+
+    def newly_tradable(self, day: date, bar_on: Mapping[str, Mapping[date, Bar]]) -> set[str]:
+        return {s for s in self.unasked if day in bar_on[s]}
+
+    def choose(self, symbols: set[str], target: TargetPortfolio) -> None:
+        """Fix the weights of `symbols`; a symbol without one is never bought."""
+        self.unasked -= symbols
+        self.open |= {s: w for s in symbols if (w := target.weights.get(s, Decimal(0))) > 0}
+
+    def after_fills(self, fills: Sequence[Fill], notes: Sequence[OrderNote]) -> list[OrderNote]:
+        """Close the slots of any buy, also a reduced one; return the notes without repeats."""
+        for f in fills:
+            self.open.pop(f.symbol, None)
+        skips = [n for n in notes if n.reason is NoteReason.SKIPPED_NO_CASH]
+        repeats = [n for n in skips if n.symbol in self.skipped]
+        self.skipped |= {n.symbol for n in skips}
+        return [n for n in notes if n not in repeats]
+
+    def to_order(self, pending: Sequence[_Order]) -> dict[str, Decimal]:
+        waiting = {o.symbol for o in pending}
+        return {s: w for s, w in self.open.items() if s not in waiting}
+
+
 def decision_sessions(sessions: Sequence[date], schedule: Schedule) -> frozenset[date]:
     """Sessions after whose close a decision is taken (never the last session)."""
     if not sessions:
@@ -195,6 +230,7 @@ def run_backtest(
     decisions: list[Decision] = []
     pending: list[_Order] = []
     last_close: dict[str, Decimal] = {}
+    slots = _OnceSlots(set(by_symbol)) if schedule is Schedule.ONCE else None
 
     for day in days:
         # Before the open: dividends to holders of record at the previous close, then splits.
@@ -230,9 +266,13 @@ def run_backtest(
                 )
 
         # Open: fill pending orders, sells before buys, symbols sorted.
+        n_fills, n_notes = len(fills), len(notes)
         pending = _fill_pending(
             day, pending, broker, bar_on, by_symbol, fx, fills, notes, last=day == days[-1]
         )
+
+        if slots is not None:
+            notes[n_notes:] = slots.after_fills(fills[n_fills:], notes[n_notes:])
 
         # Close: value with carried-forward raw closes.
         for sym in by_symbol:
@@ -242,8 +282,11 @@ def run_backtest(
         total = broker.market_value(last_close, rate_fn(fx, day))
         equity.append(equity_point(day, total, broker.cash, broker.positions))
 
-        if day in decide_on:
-            for o in pending:
+        fresh: set[str] = set()
+        if slots is not None and day != days[-1]:
+            fresh = slots.newly_tradable(day, bar_on)
+        if day in decide_on or fresh:
+            for o in pending if slots is None else ():
                 notes.append(
                     OrderNote(day, o.symbol, o.side, o.quantity, NoteReason.CANCELLED_REPLACED)
                 )
@@ -251,7 +294,26 @@ def run_backtest(
             target = strategy.target_weights(day, snapshot, PositionsView(broker.positions))
             target.validate_against(snapshot)
             decisions.append(Decision(day, target))
-            pending = _size_orders(day, target, broker, bar_on, by_symbol, last_close, fx.view(day))
+            if slots is None:
+                view = fx.view(day)
+                value = broker.market_value(last_close, rate_fn(view, day))
+                pending = _size_orders(day, target.weights, value, broker, bar_on, by_symbol, view)
+            else:
+                slots.choose(fresh, target)
+        if slots is not None and day != days[-1] and (buys := slots.to_order(pending)):
+            # Only unbought symbols without a pending order are sized, each from its weight of
+            # the initial cash; nothing bought is traded again. Costs and price moves up to the
+            # fill can still take a slot past its share, at the expense of later fills.
+            new = _size_orders(
+                day,
+                buys,
+                initial_cash_sek,
+                broker,
+                bar_on,
+                {s: by_symbol[s] for s in buys},
+                fx.view(day),
+            )
+            pending = sorted([*pending, *new], key=lambda o: o.symbol)
 
     for o in pending:
         notes.append(OrderNote(days[-1], o.symbol, o.side, o.quantity, NoteReason.UNFILLED_AT_END))
@@ -374,15 +436,14 @@ def _rescale_pending(
 
 def _size_orders(
     day: date,
-    target: TargetPortfolio,
+    weights: Mapping[str, Decimal],
+    value: Decimal,
     broker: SimBroker,
     bar_on: Mapping[str, Mapping[date, Bar]],
     by_symbol: Mapping[str, Instrument],
-    last_close: Mapping[str, Decimal],
     fx_view: FxTable,
 ) -> list[_Order]:
-    """Target quantities from raw closes and FX known at `day` only."""
-    value = broker.market_value(last_close, rate_fn(fx_view, day))
+    """Target quantities of `value` SEK from raw closes and FX known at `day` only."""
     sells: list[_Order] = []
     buys: list[_Order] = []
     for symbol in sorted(by_symbol):
@@ -390,7 +451,7 @@ def _size_orders(
         if bar is None:  # stale on the decision day: keep the current quantity
             continue
         rate = fx_view.rate_on(by_symbol[symbol].currency, day).rate
-        weight = target.weights.get(symbol, Decimal(0))
+        weight = weights.get(symbol, Decimal(0))
         with localcontext(Context(prec=28)):
             want = (weight * value / (bar.close * rate)).to_integral_value(ROUND_FLOOR)
         diff = want - broker.quantity(symbol)

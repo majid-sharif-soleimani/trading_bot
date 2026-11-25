@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -10,6 +11,7 @@ from typer.testing import CliRunner
 
 from tradingbot import cli
 from tradingbot.backtest.robustness import (
+    BenchmarkBars,
     Context,
     Fold,
     _best,
@@ -31,6 +33,10 @@ GRIDS = {
     "trend": tuple({"window": w} for w in (5, 10, 20)),
     "momentum": tuple({"lookback": lb, "top_n": n} for lb in (5, 20, 60) for n in (1, 2)),
 }
+
+
+def bars_on(days: Iterable[date]) -> BenchmarkBars:
+    return BenchmarkBars("BCH", frozenset(days))
 
 
 def ctx() -> Context:
@@ -60,7 +66,8 @@ def test_default_split_is_70_percent_session() -> None:
 def test_split_windows_do_not_overlap() -> None:
     sessions = synthetic_inputs().sessions
     split = default_split(sessions, START, END)
-    ins, oos = split_windows(sessions, START, END, split)
+    ins, oos, rolls = split_windows(sessions, START, END, split, bars_on(sessions))
+    assert rolls == ()
     assert oos[0] == split
     assert ins[1] < split
     assert not {d for d in sessions if ins[0] <= d <= ins[1]} & {
@@ -101,7 +108,7 @@ def test_sweep_runs_every_point_in_and_out_of_sample() -> None:
 
 def test_folds_with_partial_tail() -> None:
     days = weekdays(date(2010, 1, 4), date(2013, 6, 14))
-    folds = make_folds(days, date(2010, 1, 4), date(2013, 6, 14), 2, 1)
+    folds = make_folds(days, date(2010, 1, 4), date(2013, 6, 14), 2, 1, bars_on(days))
     assert [(f.train[0].year, f.test[0].year) for f in folds] == [(2010, 2012), (2011, 2013)]
     assert folds[1].test[1] == date(2013, 6, 14)  # partial tail kept (>= 20 sessions)
     assert folds[0].train[1] < folds[0].test[0]
@@ -109,14 +116,14 @@ def test_folds_with_partial_tail() -> None:
 
 def test_short_tail_is_dropped() -> None:
     days = weekdays(date(2010, 1, 4), date(2012, 1, 20))
-    folds = make_folds(days, date(2010, 1, 4), date(2012, 1, 20), 1, 1)
+    folds = make_folds(days, date(2010, 1, 4), date(2012, 1, 20), 1, 1, bars_on(days))
     assert [f.test[0].year for f in folds] == [2011]  # 2012 tail has 14 sessions
 
 
 def test_walk_forward_selects_on_train_window_only() -> None:
     c = ctx()
     grid = GRIDS["momentum"]
-    fold = make_folds(c.inputs.sessions, START, END, 1, 1)[0]
+    fold = make_folds(c.inputs.sessions, START, END, 1, 1, c.bench_bars())[0]
     train = [c.run_strategy("momentum", p, *fold.train).metrics.sharpe for p in grid]
     test = [c.run_strategy("momentum", p, *fold.test).metrics.sharpe for p in grid]
     best_train = train.index(max(s for s in train if s is not None))

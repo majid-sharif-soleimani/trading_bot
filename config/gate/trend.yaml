@@ -1,0 +1,12 @@
+# Phase 3 gate (docs/design/gate-protocol.md): candidate trend.
+# Fixed before any gate run; do not edit.
+traders:
+  - id: trend
+    strategy: trend
+    params: {window: 200}
+    universe: [EUNL, XMEU, XACT-SVERIGE, IS3N, XGLE]
+    schedule: monthly
+    budget_share: 1
+    approval: manual
+    account: gate-account
+    enabled: true

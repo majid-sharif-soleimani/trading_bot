@@ -18,7 +18,7 @@ from tradingbot.backtest.multi_pnl import MarketData, decompose_run
 from tradingbot.backtest.multi_report import MultiReport, report_run
 from tradingbot.backtest.multi_traders import engine_trader
 from tradingbot.backtest.multi_types import EngineTrader, MultiResult, check_shares
-from tradingbot.backtest.run import SeriesRun, run_benchmark
+from tradingbot.backtest.run import SeriesRun, check_window, run_benchmark
 from tradingbot.risk import RiskConfig
 from tradingbot.traders.config import TraderConfig, budget_share_on
 
@@ -129,6 +129,7 @@ def run_multi(
         check_shares(run_id, [engine_trader(c, start, end) for c in enabled])
     except ValueError as exc:
         raise MultiConfigError(str(exc)) from None
+    check_window(inputs, benchmark_symbol, start, end)
     market = MarketData(
         {s: inputs.bars[s] for s in symbols},
         inputs.fx_rates,

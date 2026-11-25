@@ -1,0 +1,21 @@
+# Phase 3 gate (docs/design/gate-protocol.md): 50/50 pair, reported only, cannot pass the gate.
+# Fixed before any gate run; do not edit.
+traders:
+  - id: trend
+    strategy: trend
+    params: {window: 200}
+    universe: [EUNL, XMEU, XACT-SVERIGE, IS3N, XGLE]
+    schedule: monthly
+    budget_share: 0.5
+    approval: manual
+    account: gate-account
+    enabled: true
+  - id: momentum
+    strategy: momentum
+    params: {lookback: 126, skip: 0, top_n: 3}
+    universe: [EUNL, XMEU, XACT-SVERIGE, IS3N, XGLE]
+    schedule: monthly
+    budget_share: 0.5
+    approval: manual
+    account: gate-account
+    enabled: true

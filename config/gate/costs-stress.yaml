@@ -1,0 +1,18 @@
+# Phase 3 gate stress costs (docs/design/gate-protocol.md). Fixed before any gate run; do not edit.
+# config/costs.yaml with the SEK (XSTO) commission minimum 49, slippage 20 bps and the FX fee
+# (rate and minimum) doubled; nothing else changed.
+costs:
+  commission:
+    XSTO: {currency: SEK, rate: 0.0005, minimum: 49.00, max_rate: 0.01}
+    XETR: {currency: EUR, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XAMS: {currency: EUR, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XPAR: {currency: EUR, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XLON: {currency: GBP, rate: 0.0005, minimum: 3.00, max_rate: 0.01}
+    XSWX: {currency: CHF, rate: 0.0005, minimum: 10.00, max_rate: 0.01}
+  slippage:
+    default_bps: 20
+    per_mic: {}
+  fx:
+    # Fee for converting trade currency to or from SEK.
+    rate: 0.00004
+    minimum_sek: 40.00

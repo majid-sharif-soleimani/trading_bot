@@ -1,0 +1,12 @@
+# Phase 3 gate (docs/design/gate-protocol.md): momentum without EUNL, diagnostic only.
+# Fixed before any gate run; do not edit.
+traders:
+  - id: momentum
+    strategy: momentum
+    params: {lookback: 126, skip: 0, top_n: 3}
+    universe: [XMEU, XACT-SVERIGE, IS3N, XGLE]
+    schedule: monthly
+    budget_share: 1
+    approval: manual
+    account: gate-account
+    enabled: true

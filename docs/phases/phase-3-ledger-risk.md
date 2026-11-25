@@ -31,10 +31,10 @@ All tasks in this phase need both reviews.
   - [x] T3.6i Multi-trader CLI and report, enforced and monitor runs (before T3.6f)
   - [x] T3.6f Dated allocations and capital transfers
 - [~] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
-  - [~] T3.7a Gate protocol and fixed configs
-  - [ ] T3.7b Benchmark bar required on the first session of every window
-  - [ ] T3.7c `once` retries unbought slots
-  - [ ] T3.7d Real dividend golden test, recorded DB loader tests
+  - [x] T3.7a Gate protocol and fixed configs
+  - [x] T3.7b Benchmark bar required on the first session of every window
+  - [x] T3.7c `once` retries unbought slots
+  - [~] T3.7d Real dividend golden test, recorded DB loader tests
   - [ ] T3.7e Robustness through the multi engine with limits, verdict code
   - [ ] T3.7f Gate run and report
 
