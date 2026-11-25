@@ -74,6 +74,15 @@ traders:
     enabled: false
 """
 
+# t-a goes from 0.5 to 0.2 of the capital and t-b from 0.3 to 0.6.
+DATED = TRADERS.replace(
+    "budget_share: 0.5",
+    "allocations: [{from: 2011-01-01, budget_share: 0.5}, {from: 2011-09-01, budget_share: 0.2}]",
+).replace(
+    "budget_share: 0.3",
+    "allocations: [{from: 2011-01-01, budget_share: 0.3}, {from: 2011-09-01, budget_share: 0.6}]",
+)
+
 
 class _FakeSession:
     def __enter__(self) -> "_FakeSession":
@@ -128,14 +137,21 @@ def invoke(
     return res.exit_code, res.output, out
 
 
-def direct(tmp_path: Path, risk: Path = RISK, ids: dict[str, int] | None = None) -> MultiBacktest:
+def direct(
+    tmp_path: Path, risk: Path = RISK, ids: dict[str, int] | None = None, text: str = TRADERS
+) -> MultiBacktest:
     inputs = synthetic_inputs()
-    configs = load_traders(write(tmp_path), ["AAA", "BBB", "BCH"]).traders
+    configs = load_traders(write(tmp_path, text), ["AAA", "BBB", "BCH"]).traders
     return run_multi(
         inputs, configs, load_risk_config(risk), benchmark_symbol="BCH", run_id="db1",
         start=START, end=inputs.last_price_day, cash=D(100000),
         cost_config=load_cost_config(COSTS), instrument_ids=ids,
     )  # fmt: skip
+
+
+def inputs_days() -> list[date]:
+    inputs = synthetic_inputs()
+    return [d for d in inputs.sessions if START <= d <= inputs.last_price_day]
 
 
 def cells(html: str, heading: str) -> list[list[str]]:
@@ -173,6 +189,62 @@ def test_report_shows_unallocated_files_and_benchmark(tmp_path: Path) -> None:
     assert files["Benchmark"].startswith("BCH, schedule once")
     assert "idle unallocated cash" in html
     assert "system" in html.split("<h2>Equity")[1]
+
+
+def test_report_of_a_share_change(tmp_path: Path) -> None:
+    code, output, out = invoke(tmp_path, "--start", "2011-06-01", traders=write(tmp_path, DATED))
+    assert code == 0, output
+    html = out.read_text(encoding="utf-8")
+    rows = {r[0]: r for r in cells(html, "Traders")}
+    assert rows["t-a"][5] == "50.00%, 20.00% from 2011-09-01"
+    assert rows["t-b"][5:] == ["30.00%, 60.00% from 2011-09-01", "30,000.00"]
+    table = cells(html, "Trips, funding")
+    moved = table[table.index(["Session", "Transfer of", "SEK"]) + 1 :]
+    assert moved[0][:2] == ["2011-09-01", "t-b"]  # from the 20 % unallocated
+    assert moved[1][1] == "t-a" and moved[1][2].startswith("-") and moved[1][0] > "2011-09-01"
+    assert [r[0] for r in moved[-2:]] == ["t-a", "t-b"]
+    assert [
+        "t-a",
+        "2011-06-01",
+        str(len(inputs_days())),
+        "0",
+        "flow-affected, same window",
+    ] in table
+    unpaid = sum(r[1] != "0.00" for r in moved[-2:])
+    assert f"Releasing traders with something still due: {unpaid}" in html
+    assert moved[-3] == ["Share changed", "Still owes (SEK)", "Still to receive (SEK)"]
+    # without a change there is no such table
+    code, _, out = invoke(tmp_path, "--start", "2011-06-01")
+    html = out.read_text(encoding="utf-8")
+    assert "Share changed" not in html and "Releasing traders" not in html
+    assert ["t-a", "2011-06-01", str(len(inputs_days())), "0", "same window, no flows"] in cells(
+        html, "Trips, funding"
+    )
+
+
+def test_a_late_trader_is_not_comparable(tmp_path: Path) -> None:
+    late = TRADERS.replace(
+        "budget_share: 0.3", "allocations: [{from: 2011-09-01, budget_share: 0.3}]"
+    )
+    code, output, out = invoke(tmp_path, "--start", "2011-06-01", traders=write(tmp_path, late))
+    assert code == 0, output
+    n = len([d for d in inputs_days() if d >= date(2011, 9, 1)])
+    row = ["t-b", "2011-09-01", str(n), "0", "not comparable: other window"]
+    assert row in cells(out.read_text(encoding="utf-8"), "Trips, funding")
+
+
+def test_shares_above_1_are_a_config_error(tmp_path: Path) -> None:
+    configs = load_traders(write(tmp_path), ["AAA", "BBB", "BCH"]).traders
+    extra = [c.model_copy(update={"budget_share": D("0.6")}) for c in configs]
+    inputs = synthetic_inputs()
+    with pytest.raises(
+        multi_run.MultiConfigError, match=r"^db1: shares .* at the start: 1.2 \(t-a"
+    ):
+        run_multi(
+            inputs, extra, load_risk_config(RISK), benchmark_symbol="BCH", run_id="db1",
+            start=START, end=inputs.last_price_day, cash=D(100000),
+            cost_config=load_cost_config(COSTS),
+        )  # fmt: skip
 
 
 def test_report_is_deterministic(tmp_path: Path) -> None:
@@ -266,7 +338,7 @@ def test_table_cells_equal_report_values(tmp_path: Path) -> None:
     html = render_multi_report(
         replace(bt, enforced=replace(bt.enforced, report=new)), run_id="x", files={}
     )
-    details = {r[0]: r for r in cells(html, "Trips, funding")}
+    details = {r[0]: r for r in reversed(cells(html, "Trips, funding"))}  # the first table
     assert details["t-a"] == ["t-a", "2011-07-01", "1,000.00", "400.00", "60.00%", "3", "5", "7"]
     assert cells(html, "Risk decisions (enforced)")[1:] == [
         ["5 SYMBOL_CAP", "TRIMMED", "2"],
@@ -299,6 +371,9 @@ def test_default_run_id_follows_each_input(tmp_path: Path, monkeypatch: pytest.M
         "end": id_of(tmp_path, "--end", "2012-03-29"),
         "cash": id_of(tmp_path, "--cash", "200000"),
         "traders": id_of(tmp_path, text=TRADERS.replace("budget_share: 0.5", "budget_share: 0.4")),
+        "share change": id_of(tmp_path, text=DATED),
+        "its date": id_of(tmp_path, text=DATED.replace("2011-09-01", "2011-09-02")),
+        "its share": id_of(tmp_path, text=DATED.replace("0.2}", "0.25}")),
         "risk": id_of(tmp_path, risk=tripping_risk(tmp_path)),
         "costs": id_of(tmp_path, costs=costs),
     }
@@ -318,7 +393,7 @@ def test_default_run_id_follows_each_input(tmp_path: Path, monkeypatch: pytest.M
     other = replace(synthetic_inputs(), data_snapshot="2012-03-30:bars=test:other")
     monkeypatch.setattr(cli, "load_inputs", lambda session, e, end: other)
     changed["snapshot"] = id_of(tmp_path)
-    assert len({base, *changed.values()}) == 9, changed
+    assert len({base, *changed.values()}) == 12, changed
 
 
 def test_long_default_id_hint(tmp_path: Path) -> None:
@@ -343,14 +418,6 @@ def test_long_default_id_hint(tmp_path: Path) -> None:
         (TRADERS, ["--cash", "NaN"], 2, "--cash"),
         (TRADERS, ["--start", "2012-01-01", "--end", "2011-01-01"], 2, "--start"),
         (TRADERS, ["--start", "2030-01-01", "--end", "2030-02-01"], 1, "after end"),
-        (
-            TRADERS.replace(
-                "budget_share: 0.5", "allocations: [{from: 2011-09-01, budget_share: 0.5}]"
-            ),
-            ["--start", "2011-06-01"],
-            2,
-            "share changes",
-        ),
     ],
 )
 def test_errors(tmp_path: Path, text: str, args: list[str], code: int, message: str) -> None:

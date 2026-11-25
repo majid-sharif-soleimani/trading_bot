@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_FLOOR, Context, Decimal, localcontext
+from fractions import Fraction
+from math import floor
 
 from tradingbot.backtest.engine import EquityPoint, equity_point
 from tradingbot.backtest.fx import BASE_CURRENCY
@@ -50,20 +52,42 @@ class Book:
 
 
 class Index:
-    """NAV and its running peak for the drawdown rules.
+    """NAV and its running peak for the drawdown rules, flow-adjusted.
 
-    With constant shares there are no flows, so the raw NAV is the performance index up to a
-    constant factor; not dividing by the start keeps a drawdown at the limit exact.
+    Call `update` at every close with the NAV before that close's flows, then `rebase` with the
+    NAV after them (optional without a flow). A flow takes effect lazily: the next `update` first
+    scales the peak by NAV after / NAV before, so nothing changes between two closes.
+
+    Until the first flow, `nav` and `peak` are the raw SEK values: not dividing keeps a drawdown at
+    the limit exact. After it, `peak` is 1 and `nav` the exact ratio, rounded half up to 20
+    decimals: a drawdown at a limit stays at it and `nav` never exceeds `peak`.
     """
 
     def __init__(self, start: Decimal) -> None:
-        # a trader with a zero share has no NAV to fall: its index stays at 1
-        self._has_capital = bool(start)
-        self.nav = self.peak = start or _ONE
+        # without capital there is no NAV to fall: the index stays at 1 until it is funded
+        self.nav = self.peak = self._raw = start or _ONE
+        self._base = start  # NAV after the flows of the last close
+        self._peak = Fraction(self.peak)
+        self._chained = False
 
     def update(self, nav: Decimal) -> None:
-        if self._has_capital:
+        if not self._base:
+            return  # no capital: frozen
+        if self._base != self._raw:
+            base = Fraction(self._base)
+            self._peak = self._peak * base / Fraction(self._raw) if self._raw else base
+            self._chained = True
+        self._raw = self._base = nav
+        self._peak = max(self._peak, Fraction(nav))
+        if not self._chained:
             self.nav, self.peak = nav, max(self.peak, nav)
+            return
+        with localcontext(Context(prec=28)):
+            units = floor(Fraction(nav) / self._peak * 10**20 + Fraction(1, 2))
+            self.nav, self.peak = units * Decimal("1e-20"), _ONE
+
+    def rebase(self, nav: Decimal) -> None:
+        self._base = nav
 
 
 class Books:
@@ -86,6 +110,11 @@ class Books:
 
     def lots(self, symbol: str) -> dict[str, Decimal]:
         return {t: b.positions[symbol] for t, b in self.by_trader.items() if symbol in b.positions}
+
+    def transfer(self, tid: str, amount: Decimal) -> None:
+        """Move SEK from `unallocated` to the trader (negative: back)."""
+        self.by_trader[tid].credit(BASE_CURRENCY, amount)
+        self.unallocated -= amount
 
     def navs(
         self, closes: Mapping[str, Decimal], fx_rate: Callable[[str], Decimal]

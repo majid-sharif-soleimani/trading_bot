@@ -21,6 +21,7 @@ from sqlalchemy import Engine, func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 from test_multi_engine_random import data, simulate
+from test_multi_shares import dated
 
 from tradingbot.backtest import multi_store
 from tradingbot.backtest.engine import EquityPoint
@@ -101,12 +102,18 @@ def refold(s: Session, scenario: str, day: date) -> State:
     return out
 
 
+def unallocated(r: MultiResult, day: date) -> D:
+    flows = r.flows("unallocated").items()
+    return r.start_unallocated_sek + sum(x for d, x in flows if d <= day)
+
+
 def engine_state(r: MultiResult, i: int) -> State:
     points: dict[str | None, EquityPoint] = {t: p[i] for t, p in r.trader_equity.items()}
     points[None] = r.equity_curve[i]
     states = {t: {**p.cash, **p.positions} for t, p in points.items()}
     out: State = {t: {k: v for k, v in x.items() if v} for t, x in states.items()}
-    out["unallocated"] = {"SEK": r.unallocated_sek} if r.unallocated_sek else {}
+    free = unallocated(r, r.equity_curve[i].session)
+    out["unallocated"] = {"SEK": free} if free else {}
     return {t: x for t, x in out.items() if x or t is None}
 
 
@@ -125,7 +132,7 @@ def check_snapshots(
     points[None] = result.equity_curve
     expected = {(t, p.session): p.total_value_sek for t, ps in points.items() for p in ps}
     for p in result.equity_curve:
-        expected["unallocated", p.session] = result.unallocated_sek
+        expected["unallocated", p.session] = unallocated(result, p.session)
     assert navs == expected
 
 
@@ -159,6 +166,8 @@ def test_stored_runs_refold_every_day(ledger: Engine, ids: dict[str, int]) -> No
         (replace(golden_cross(), run_id="cross"), CROSS_MARKET),
         (simulate(4), market_of(data(4))),
         (simulate(30), market_of(data(30))),
+        (dated(2), market_of(data(2))),
+        (dated(5), market_of(data(5))),
     ]
     for result, market in runs:
         with Session(ledger) as s, s.begin():
@@ -300,7 +309,7 @@ def test_a_failed_posting_names_the_broker_id(ledger: Engine, ids: dict[str, int
 
 def test_unreconciled_or_nested_runs_are_not_written(ledger: Engine, ids: dict[str, int]) -> None:
     result = golden()
-    off = replace(result, unallocated_sek=D("20000.02"))
+    off = replace(result, start_unallocated_sek=D("20000.02"))
     with Session(ledger) as s, s.begin():
         with pytest.raises(ReconciliationError, match="all traders cash SEK"):
             store_run(s, off, ids, GOLDEN_MARKET)

@@ -2,11 +2,13 @@
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import date
 from decimal import Decimal
 from html import escape
 from itertools import cycle
 
-from tradingbot.backtest.metrics import Metrics
+from tradingbot.backtest.metrics import Metrics, flow_adjusted
+from tradingbot.backtest.multi_report import TraderReport, funded_curve
 from tradingbot.backtest.multi_run import MultiBacktest, RunOutput
 from tradingbot.backtest.report import (
     BENCH_COLOR,
@@ -19,13 +21,17 @@ from tradingbot.backtest.report import (
     num,
     pct,
 )
+from tradingbot.traders.config import TraderConfig
 
 _SYSTEM = "system"
 _Column = tuple[str, Metrics | None]
 
 _ASSUMPTIONS = (
     "No withholding tax is modelled (ISK, accumulating EU ETFs).",
-    "No external cash flows; each trader has a constant share of the initial capital.",
+    "No external cash flows. A share change moves capital between traders through unallocated; "
+    "trader metrics and drawdowns are flow-adjusted, equity curves are SEK values with transfers.",
+    "A trader funded later has metrics from its first close with capital, so over another window "
+    "than the benchmark. Below 100 SEK a flow-affected trader has a return of 0.",
     "The benchmark is buy and hold of the benchmark instrument with the same costs.",
     "Survivorship bias: free data lacks delisted stocks, so stock results are optimistic.",
     "The system row includes idle unallocated cash; the benchmark uses the total initial cash, "
@@ -59,11 +65,8 @@ def render_multi_report(bt: MultiBacktest, *, run_id: str, files: Mapping[str, s
     enforced = bt.enforced
     cols = [*columns(enforced), (bt.benchmark.label, bt.benchmark.metrics)]
     # keyed by display label, which carries the kind: a trader can never collide with "system"
-    curves = {
-        f"trader {t}": [(p.session, p.total_value_sek) for p in pts]
-        for t, pts in enforced.result.trader_equity.items()
-        if enforced.report.traders[t].metrics is not None
-    }
+    funded = {f"trader {t}": funded_curve(enforced.result, t) for t in enforced.report.traders}
+    curves = {k: [(p.session, p.total_value_sek) for p in pts] for k, (pts, _) in funded.items()}
     curves[_SYSTEM] = [(p.session, p.total_value_sek) for p in enforced.result.equity_curve]
     curves[bt.benchmark.label] = [
         (p.session, p.total_value_sek) for p in bt.benchmark.result.equity_curve
@@ -71,7 +74,10 @@ def render_multi_report(bt: MultiBacktest, *, run_id: str, files: Mapping[str, s
     curves = {k: c for k, c in curves.items() if c}
     colors = dict(zip(curves, cycle(COLORS), strict=False))
     colors[bt.benchmark.label] = BENCH_COLOR
-    drawdowns = {k: drawdown_curve(c, c[0][1]) for k, c in curves.items()}
+    flows = {k: f for k, (_, f) in funded.items()}
+    drawdowns = {
+        k: drawdown_curve(flow_adjusted(c, flows.get(k, {})), c[0][1]) for k, c in curves.items()
+    }
     legend = " ".join(
         f'<span class="sw" style="background:{colors[k]}"></span> {escape(k)}' for k in curves
     )
@@ -148,18 +154,23 @@ def _traders(bt: MultiBacktest) -> str:
             json.dumps(c.params, sort_keys=True, default=str),
             ", ".join(c.universe),
             c.schedule,
-            pct(share),
+            ", ".join([pct(share), *_changes(c, equity[c.id][0].session, bt.end)]),
             money(equity[c.id][0].total_value_sek),
         ]
         for c, share in bt.traders
     ]
     free = 1 - sum((share for _, share in bt.traders), Decimal(0))
     rows.append(
-        ["unallocated", "", "", "", "", pct(free), money(bt.enforced.result.unallocated_sek)]
+        ["unallocated", "", "", "", "", pct(free), money(bt.enforced.result.start_unallocated_sek)]
     )
     return _table(
         ["Trader", "Strategy", "Params", "Universe", "Schedule", "Share", "Start (SEK)"], rows
     )
+
+
+def _changes(c: TraderConfig, first: date, end: date) -> list[str]:
+    later = [a for a in c.allocations or () if first < a.from_ <= end]
+    return [f"{pct(a.budget_share)} from {a.from_}" for a in later]
 
 
 def _metrics(cols: Sequence[_Column]) -> str:
@@ -186,7 +197,42 @@ def _details(run: RunOutput) -> str:
     rows.append([_SYSTEM, str(run.report.system_tripped_on or "no"), "", "", "", "", "", ""])
     head = ["Trader", "Tripped on", "Buys requested", "Buys funded", "Funding shortfall",
             "Reduced buys", "Skipped buys", "Sells dropped after split"]  # fmt: skip
+    return _table(head, rows) + _windows(run) + _transfers(run)
+
+
+def _windows(run: RunOutput) -> str:
+    """The sessions behind each trader's metrics, and whether the benchmark covers the same."""
+
+    def versus(r: TraderReport) -> str:
+        if not r.same_window:
+            return "not comparable: other window"
+        return "flow-affected, same window" if r.has_flows else "same window, no flows"
+
+    rows = [
+        [t, str(r.first_session or "never funded"), str(r.sessions), str(r.low_capital_sessions),
+         versus(r) if r.sessions else "n/a"]
+        for t, r in run.report.traders.items()
+    ]  # fmt: skip
+    head = ["Trader", "First session", "Sessions", "Sessions below 100 SEK", "Benchmark"]
     return _table(head, rows)
+
+
+def _transfers(run: RunOutput) -> str:
+    """Capital moved by share changes, and what is still due after the last close."""
+    result, unpaid = run.result, run.report.unpaid_releasers
+    rows = [[str(x.session), x.trader_id, money(x.amount)] for x in result.transfers]
+    due = [
+        [t, money(max(x, Decimal(0))), money(max(-x, Decimal(0)))] for t, x in result.dues.items()
+    ]
+    if not due:
+        return ""
+    return (
+        "<p>Capital transfers from unallocated (negative: to unallocated)</p>"
+        + _table(["Session", "Transfer of", "SEK"], rows)
+        + _table(["Share changed", "Still owes (SEK)", "Still to receive (SEK)"], due)
+        + f"<p>Releasing traders with something still due: {len(unpaid)}"
+        + (f" ({escape(', '.join(unpaid))})</p>" if unpaid else "</p>")
+    )
 
 
 def _decisions(run: RunOutput) -> str:

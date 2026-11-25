@@ -20,7 +20,7 @@ All tasks in this phase need both reviews.
 - [x] **T3.5 Risk manager** — rules 1 to 9 from `risk.md`, with `risk_log`. Done when: one test per rule, including an attempt to bypass each limit. Review: F+E · Model: O
   - [x] T3.5a Pure rules 1-9 (`check_targets`, `check_orders`) and `config/risk.yaml`
   - [x] T3.5b `risk_log` table (migration 0004), immutable, and writer for `RiskDecision`
-- [~] **T3.6 Multi-trader backtest** — engine runs all enabled traders through coordinator, risk and ledger; daily snapshots; per-trader metrics. Done when: ledger reconciles with simulator state every day of the backtest. Review: F+E · Model: O
+- [x] **T3.6 Multi-trader backtest** — engine runs all enabled traders through coordinator, risk and ledger; daily snapshots; per-trader metrics. Done when: ledger reconciles with simulator state every day of the backtest. Review: F+E · Model: O
   - [x] T3.6a Cleanups (neutral `Side`, public `check_symbol`, `net_orders`) and 40% symbol cap on total capital
   - [x] T3.6b Pure funding at the open and cent-exact splits
   - [x] T3.6g Rule 4 liquidates to cash then latches (before T3.6c)
@@ -29,8 +29,8 @@ All tasks in this phase need both reviews.
   - [x] T3.6d Ledger recorder and per-session reconciliation from ledger lines
   - [x] T3.6e Snapshots (migration 0005), per-trader and system metrics, P&L identity check
   - [x] T3.6i Multi-trader CLI and report, enforced and monitor runs (before T3.6f)
-  - [~] T3.6f Dated allocations and capital transfers
-- [ ] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
+  - [x] T3.6f Dated allocations and capital transfers
+- [~] **T3.7 Backtest evaluation** — run trend and momentum with robustness tools; write `docs/results/backtest-<date>.md`. Done when: report reviewed. Review: F · Model: O
 
 ## Gate
 

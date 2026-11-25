@@ -26,7 +26,12 @@ Conventions (all Decimal, computed in a local context of 50 digits):
   and rounded to 0.01 HALF_UP; the total is the sum of the rounded components.
   Cost share = total costs / gross profit, gross profit = (V_end - V0) + total costs; None
   if gross profit <= 0.
-- Metrics assume no external cash flows: a deposit or withdrawal would count as P&L. A
+- External cash flows (`flows`, dated at the close, after the first point) are not P&L: returns
+  are (V_t - flow_t)/V_{t-1} - 1, but 0 when V_{t-1} < 100 SEK (a few SEK left after a payout
+  would give noise returns; `low_capital_sessions` counts them), and total return, CAGR,
+  drawdown, Sharpe and Sortino use the path they chain from V0. Start, end and average value,
+  the daily P&L without the flow, trades and costs stay in SEK. Without flows the path is the
+  values themselves and the 100 SEK rule does not apply. A
   benchmark series must start at its start value on the backtest's first-session date so
   that both windows match.
 - Ratios are returned at full precision; money amounts are rounded to 0.01.
@@ -34,11 +39,12 @@ Conventions (all Decimal, computed in a local context of 50 digits):
 No database, clock or network.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Context, Decimal, localcontext
 from itertools import pairwise
+from types import MappingProxyType
 
 from tradingbot.backtest.engine import BacktestResult, EquityPoint, Fill
 from tradingbot.domain.side import Side
@@ -47,6 +53,7 @@ _CTX = Context(prec=50)
 _CENT = Decimal("0.01")
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
+_MIN_CAPITAL = Decimal(100)  # SEK, for a return of a series with flows
 _PERIODS = Decimal(252)
 _DAYS_PER_YEAR = Decimal("365.25")
 # A standard deviation below this is numerical noise from Decimal division: treat as zero.
@@ -102,12 +109,34 @@ def curve_metrics(
     initial_cash_sek: Decimal,
     *,
     risk_free_annual: Decimal = _ZERO,
+    flows: Mapping[date, Decimal] = MappingProxyType({}),
 ) -> Metrics:
     """`compute_metrics` for an equity curve that is not a `BacktestResult` (e.g. one trader's)."""
     if not curve:
         raise ValueError("equity curve is empty")
     points = [(p.session, p.total_value_sek) for p in curve]
-    return _compute(curve[0].session, initial_cash_sek, points, fills, risk_free_annual)
+    return _compute(curve[0].session, initial_cash_sek, points, fills, risk_free_annual, flows)
+
+
+def flow_adjusted(
+    path: Sequence[tuple[date, Decimal]], flows: Mapping[date, Decimal]
+) -> list[tuple[date, Decimal]]:
+    """The path with r_t = (V_t - flow_t) / V_{t-1} - 1 (0 below 100 SEK), from the first value."""
+    if not flows:
+        return list(path)
+    out = [path[0]]
+    with localcontext(_CTX):
+        for (_, before), (d, value) in pairwise(path):
+            growth = (value - flows.get(d, _ZERO)) / before if before >= _MIN_CAPITAL else _ONE
+            out.append((d, out[-1][1] * growth))
+    return out
+
+
+def low_capital_sessions(
+    path: Sequence[tuple[date, Decimal]], flows: Mapping[date, Decimal]
+) -> int:
+    """Sessions whose return `flow_adjusted` sets to 0 although there was some capital."""
+    return sum(0 < v < _MIN_CAPITAL for _, v in path[:-1]) if flows else 0
 
 
 def value_series_metrics(
@@ -132,8 +161,11 @@ def _compute(
     points: list[tuple[date, Decimal]],
     fills: Sequence[Fill],
     rf_annual: Decimal,
+    flows: Mapping[date, Decimal] = MappingProxyType({}),
 ) -> Metrics:
-    if start_value <= 0 or any(v <= 0 for _, v in points):
+    path = [(start_date, start_value), *points]
+    adjusted = flow_adjusted(path, flows)
+    if start_value <= 0 or any(v <= 0 for _, v in adjusted):
         raise ValueError(f"values must be positive (start {start_value}, points {points})")
     if rf_annual <= -1:
         raise ValueError(f"risk-free rate must be > -1, got {rf_annual}")
@@ -141,16 +173,16 @@ def _compute(
     if any(a >= b for a, b in pairwise(days)) or (days and days[0] < start_date):
         raise ValueError(f"dates must be strictly ascending: {days} (start {start_date})")
 
-    path = [(start_date, start_value), *points]
     values = [v for _, v in path]
+    index = [v for _, v in adjusted]
     end_value = values[-1]
     calendar_days = (path[-1][0] - start_date).days
     with localcontext(_CTX):
-        total_return = end_value / start_value - _ONE
-        cagr = _cagr(start_value, end_value, calendar_days) if points else None
-        returns = [b / a - _ONE for a, b in pairwise(values)]
-        pnl = [b - a for a, b in pairwise(values)]
-        dd = _drawdowns(path)
+        total_return = index[-1] / start_value - _ONE
+        cagr = _cagr(start_value, index[-1], calendar_days) if points else None
+        returns = [b / a - _ONE for a, b in pairwise(index)]
+        pnl = [b - a - flows.get(d, _ZERO) for (_, a), (d, b) in pairwise(path)]
+        dd = _drawdowns(adjusted)
         sharpe, sortino = _risk_ratios(returns, rf_annual)
         calmar = cagr / dd.max_drawdown if cagr is not None and dd.max_drawdown > 0 else None
         gains = sum((x for x in pnl if x > 0), _ZERO)
@@ -167,7 +199,7 @@ def _compute(
         slippage = _cent(sum((f.costs.slippage_cost * _fx(f) for f in fills), _ZERO))
         fx_fee = _cent(sum((f.costs.fx_fee for f in fills), _ZERO))
         total_costs = commission + slippage + fx_fee
-        gross = (end_value - start_value) + total_costs
+        gross = sum(pnl, _ZERO) + total_costs
         cost_share = total_costs / gross if gross > 0 else None
         return Metrics(
             start_value=start_value,

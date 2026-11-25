@@ -199,7 +199,7 @@ def test_part_of_a_gain_booked_as_dividend_is_caught() -> None:
 
 
 def test_unallocated_capital_is_compared() -> None:
-    bad = replace(golden(), unallocated_sek=D("20000.00"))
+    bad = replace(golden(), start_unallocated_sek=D("20000.00"))
     drafts = entries(record_run(golden(), IDS))
     with pytest.raises(PnlError, match=f"^r {D0} unallocated: net capital 20000.01, engine 20000"):
         decompose(bad, GOLDEN_MARKET, drafts)

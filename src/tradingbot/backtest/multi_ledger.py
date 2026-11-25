@@ -13,9 +13,14 @@ from decimal import Context, Decimal, localcontext
 
 from tradingbot.backtest.engine import CashEventKind, EquityPoint, Fill
 from tradingbot.backtest.fx import BASE_CURRENCY
-from tradingbot.backtest.multi_types import MultiResult, TraderCashEvent, TraderFillPart
+from tradingbot.backtest.multi_types import (
+    MultiResult,
+    TraderCashEvent,
+    TraderFillPart,
+    Transfer,
+)
 from tradingbot.domain.side import Side
-from tradingbot.ledger.posting import EntryDraft, LineDraft, Posting, post_deposit
+from tradingbot.ledger.posting import EntryDraft, LineDraft, Posting, post_deposit, post_withdrawal
 from tradingbot.ledger.posting_cash import post_dividend
 from tradingbot.ledger.posting_trade import (
     Applied,
@@ -30,6 +35,7 @@ SOURCE = "backtest"
 _ID_LENGTH = 64  # events.broker_id
 _ZERO = Decimal(0)
 _FLAT = PositionState()
+_Event = TraderCashEvent | TraderFillPart | Transfer
 
 
 class ReconciliationError(RuntimeError):
@@ -49,6 +55,7 @@ def check_broker_id_length(run_id: str, traders: Iterable[str], symbols: Iterabl
     owners = sorted(traders)
     worst = [f"{run_id}:{date.min}:{BASE_CURRENCY}:{t}:deposit" for t in (*owners, UNALLOCATED)]
     worst += [f"{run_id}:{date.min}:{s}:{t}:dividend:2" for t in owners for s in symbols]
+    worst += [f"{run_id}:{date.min}:{BASE_CURRENCY}:{t}:withdrawal" for t in owners]
     if len(longest := max(worst, key=len)) > _ID_LENGTH:
         raise ValueError(
             f"run id {run_id!r} needs broker ids of {len(longest)} characters, "
@@ -57,8 +64,8 @@ def check_broker_id_length(run_id: str, traders: Iterable[str], symbols: Iterabl
 
 
 def record_run(result: MultiResult, instrument_ids: Mapping[str, int]) -> tuple[Posting, ...]:
-    """Postings in booking order: deposits, then per session corporate actions before fills."""
-    events: list[TraderCashEvent | TraderFillPart] = [*result.cash_events, *result.trader_fills]
+    """Postings in booking order: deposits, then corporate actions, fills, transfers per session."""
+    events: list[_Event] = [*result.cash_events, *result.trader_fills, *result.transfers]
     events.sort(key=_session)  # stable
     positions: dict[tuple[str, str], PositionState] = {}
     seen: dict[str, int] = defaultdict(int)
@@ -67,6 +74,9 @@ def record_run(result: MultiResult, instrument_ids: Mapping[str, int]) -> tuple[
         if events and _session(events[0]) <= out[0].event.event_date:
             raise ValueError(f"{result.run_id}: the first session already has events")
         for e in events:
+            if isinstance(e, Transfer):
+                out += _transfer(e, result.run_id)
+                continue
             if isinstance(e, TraderFillPart):
                 symbol, key = e.symbol, (e.part.trader_id, e.symbol)
                 broker_id = e.broker_id(result.run_id)
@@ -93,8 +103,23 @@ def record_run(result: MultiResult, instrument_ids: Mapping[str, int]) -> tuple[
     return tuple(out)
 
 
-def _session(e: TraderCashEvent | TraderFillPart) -> date:
-    return e.session if isinstance(e, TraderFillPart) else e.event.session
+def _session(e: _Event) -> date:
+    return e.event.session if isinstance(e, TraderCashEvent) else e.session
+
+
+def _transfer(e: Transfer, run_id: str) -> tuple[Posting, Posting]:
+    """Withdrawal, then deposit; the entry of `unallocated` is named after the trader."""
+    day, trader, amount = e.session, e.trader_id, abs(e.amount)
+    base = f"{run_id}:{day}:{BASE_CURRENCY}:{trader}"
+    if e.amount > 0:
+        return (
+            post_withdrawal(UNALLOCATED, amount, day, SOURCE, f"{base}:contra"),
+            post_deposit(trader, amount, day, SOURCE, f"{base}:deposit"),
+        )
+    return (
+        post_withdrawal(trader, amount, day, SOURCE, f"{base}:withdrawal"),
+        post_deposit(UNALLOCATED, amount, day, SOURCE, f"{base}:contra"),
+    )
 
 
 def _deposits(result: MultiResult) -> list[Posting]:
@@ -104,7 +129,7 @@ def _deposits(result: MultiResult) -> list[Posting]:
     if first.positions or set(first.cash) != {BASE_CURRENCY}:
         raise ValueError(f"{result.run_id}: the first equity point is not pre-trade")
     start = {t: points[0].cash[BASE_CURRENCY] for t, points in result.trader_equity.items()}
-    start[UNALLOCATED] = result.unallocated_sek
+    start[UNALLOCATED] = result.start_unallocated_sek
     if not any(start.values()):
         raise ValueError(f"{result.run_id}: no starting capital to deposit")
     return [
@@ -187,9 +212,11 @@ def reconcile_run(
     fills: dict[date, list[Fill]] = defaultdict(list)
     for f in result.fills:
         fills[f.session].append(f)
+    pool, pool_flows = result.start_unallocated_sek, result.flows(UNALLOCATED)
     with _pinned():
         for point in result.equity_curve:
             day = point.session
+            pool += pool_flows.get(day, _ZERO)
             total: dict[str, Decimal] = {}
             costs: dict[str, Decimal] = {}
             for line in by_day.pop(day, ()):
@@ -202,7 +229,7 @@ def reconcile_run(
                 _fold(balances[acc.trader_id], costs, line, symbols)
             for trader, balance in balances.items():
                 if trader == UNALLOCATED:
-                    expected = {f"cash {BASE_CURRENCY}": result.unallocated_sek}
+                    expected = {f"cash {BASE_CURRENCY}": pool}
                 else:
                     expected = _state(books[trader][day])
                 _compare(f"{result.run_id} {day} {trader}", balance, expected, "book")

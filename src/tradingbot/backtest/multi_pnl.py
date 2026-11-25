@@ -4,8 +4,8 @@ Per trader and session (docs/design/multi-trader.md, Q8):
 NAV - net capital = booked P&L + FX revaluation + unrealised price gain, where booked P&L is
 minus the `amount_sek` of every account except cash, position and allocated_capital.
 NAV comes from the folded quantities, never from the engine; the engine's NAV is only compared.
-Net capital and dividends are compared with the engine's start cash and events, since a balanced
-booking on a wrong account would keep the identity.
+Net capital and dividends are compared with the engine's start cash, transfers and events, since a
+balanced booking on a wrong account would keep the identity.
 """
 
 from collections import defaultdict
@@ -124,8 +124,9 @@ def decompose_run(
     for entry in entries:
         by_day[entry.entry_date] += entry.lines
     books: dict[str, _Accounts] = {t: {} for t in (*sorted(result.trader_equity), UNALLOCATED)}
-    start = {t: ps[0].cash[BASE_CURRENCY] for t, ps in result.trader_equity.items()}
-    start[UNALLOCATED] = result.unallocated_sek
+    capital = {t: ps[0].cash[BASE_CURRENCY] for t, ps in result.trader_equity.items()}
+    capital[UNALLOCATED] = result.start_unallocated_sek
+    flows = {t: result.flows(t) for t in books}
     paid = _dividends(result, fx)
     dividends = dict.fromkeys(books, _ZERO)  # running totals
     out: list[DayPnl] = []
@@ -152,10 +153,11 @@ def decompose_run(
                 for t, accounts in books.items()
             ]
             for t, row in zip(books, rows, strict=True):
+                capital[t] += flows[t].get(day, _ZERO)
                 dividends[t] += paid.get((day, t), _ZERO)
                 booked = row.booked.get("dividends", _ZERO)
                 for what, ours, engine in (
-                    ("net capital", row.net_capital, start[t]),
+                    ("net capital", row.net_capital, capital[t]),
                     ("dividends", booked, dividends[t]),
                 ):
                     if ours != engine:

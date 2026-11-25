@@ -52,7 +52,7 @@ def test_parity(seed: int, case: int) -> None:
     one, multi = both(seed, case)
     assert one.fills and multi.fills == one.fills
     assert multi.equity_curve == one.equity_curve
-    assert multi.unallocated_sek == 0
+    assert multi.start_unallocated_sek == 0
     for mine, system in zip(multi.trader_equity["t"], one.equity_curve, strict=True):
         assert mine.total_value_sek == system.total_value_sek
         assert mine.positions == system.positions

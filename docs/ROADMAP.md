@@ -8,7 +8,7 @@ flowchart LR
   P0["✅ 0 Setup 5/5"]:::done
   P1["✅ 1 Data 6/6"]:::done
   P2["✅ 2 Backtest 7/7"]:::done
-  P3["🔄 3 Ledger and risk 5/7"]:::active
+  P3["🔄 3 Ledger and risk 6/7"]:::active
   P4["⬜ 4 IBKR 0/6"]:::todo
   P5["⬜ 5 Dashboard 0/5"]:::todo
   P6["⬜ 6 Paper trading 0/3"]:::todo
@@ -103,7 +103,7 @@ flowchart LR
   T3_5 -.- T3_5a
   T3_5b["✅ T3.5b"]:::done
   T3_5 -.- T3_5b
-  T3_6["🔄 T3.6 Multi-trader backtest"]:::active
+  T3_6["✅ T3.6 Multi-trader backtest"]:::done
   T3_6a["✅ T3.6a"]:::done
   T3_6 -.- T3_6a
   T3_6b["✅ T3.6b"]:::done
@@ -120,9 +120,9 @@ flowchart LR
   T3_6 -.- T3_6e
   T3_6i["✅ T3.6i"]:::done
   T3_6 -.- T3_6i
-  T3_6f["🔄 T3.6f"]:::active
+  T3_6f["✅ T3.6f"]:::done
   T3_6 -.- T3_6f
-  T3_7["⬜ T3.7 Backtest evaluation"]:::todo
+  T3_7["🔄 T3.7 Backtest evaluation"]:::active
   G3["⬜ Gate 3"]:::todo
   T3_1 --> T3_2 --> T3_3 --> T3_4 --> T3_5 --> T3_6 --> T3_7 --> G3
   classDef done fill:#2e7d32,stroke:#1b5e20,color:#ffffff

@@ -7,9 +7,9 @@ from datetime import date
 from decimal import Context, Decimal, localcontext
 
 from tradingbot.backtest.costs import FillCosts
-from tradingbot.backtest.engine import Fill, NoteReason
+from tradingbot.backtest.engine import EquityPoint, Fill, NoteReason
 from tradingbot.backtest.fx import BASE_CURRENCY
-from tradingbot.backtest.metrics import Metrics, curve_metrics
+from tradingbot.backtest.metrics import Metrics, curve_metrics, low_capital_sessions
 from tradingbot.backtest.multi_types import FundedBuys, MultiResult, TraderFillPart
 from tradingbot.coordinator.attribution import largest_remainder, to_cents
 from tradingbot.domain.side import Side
@@ -21,13 +21,18 @@ _ZERO = Decimal(0)
 
 @dataclass(frozen=True)
 class TraderReport:
-    metrics: Metrics | None  # None for a trader without starting capital
+    metrics: Metrics | None  # from the first close with capital; None without any
     funding: FundedBuys
     shortfall_share: Decimal | None  # unfunded part of requested buys; None without requests
     reduced_buys: int  # buy orders cut for cash
     skipped_buys: int  # buy orders cut to nothing for cash
     dropped_after_split_sells: int
     disabled_on: date | None
+    first_session: date | None  # of the metrics
+    sessions: int
+    has_flows: bool  # capital was transferred, also before the first session
+    low_capital_sessions: int  # with flows: 0 < previous NAV < 100 SEK, so the return is 0
+    same_window: bool  # the metrics cover the whole run, like the benchmark
 
 
 @dataclass(frozen=True)
@@ -36,21 +41,31 @@ class MultiReport:
     traders: Mapping[str, TraderReport]
     risk_decisions: Mapping[tuple[RiskRule, RiskAction], int]  # only those that occurred
     system_tripped_on: date | None
+    unpaid_releasers: tuple[str, ...]  # traders that still owe after the last close
 
 
 def report_run(result: MultiResult, *, risk_free_annual: Decimal = _ZERO) -> MultiReport:
-    """System metrics use the real market orders, trader metrics the attributed parts."""
+    """System metrics use the real market orders and see no flows (transfers are internal).
+
+    Trader metrics use the attributed parts and are flow-adjusted.
+    """
     curve = result.equity_curve
     if curve[0].positions or set(curve[0].cash) != {BASE_CURRENCY}:
         raise ValueError(f"{result.run_id}: the first equity point is not pre-trade")
     fills = trader_fills(result)
     notes = Counter((n.trader_id, n.note.reason, n.note.side) for n in result.order_notes)
     traders: dict[str, TraderReport] = {}
-    for t, points in result.trader_equity.items():
-        start, funding = points[0].total_value_sek, result.funding[t]
+    for t in result.trader_equity:
+        (points, flows), funding = funded_curve(result, t), result.funding[t]
         traders[t] = TraderReport(
-            metrics=curve_metrics(points, fills[t], start, risk_free_annual=risk_free_annual)
-            if start
+            metrics=curve_metrics(
+                points,
+                fills[t],
+                points[0].total_value_sek,
+                risk_free_annual=risk_free_annual,
+                flows=flows,
+            )
+            if points
             else None,
             funding=funding,
             shortfall_share=_shortfall(funding),
@@ -58,6 +73,13 @@ def report_run(result: MultiResult, *, risk_free_annual: Decimal = _ZERO) -> Mul
             skipped_buys=notes[t, NoteReason.SKIPPED_NO_CASH, Side.BUY],
             dropped_after_split_sells=notes[t, NoteReason.DROPPED_AFTER_SPLIT, Side.SELL],
             disabled_on=result.trips.traders.get(t),
+            first_session=points[0].session if points else None,
+            sessions=len(points),
+            has_flows=bool(result.flows(t)),
+            low_capital_sessions=low_capital_sessions(
+                [(p.session, p.total_value_sek) for p in points], flows
+            ),
+            same_window=len(points) == len(curve),
         )
     counts = Counter((d.rule, d.action) for x in result.risk_runs for d in x.decisions)
     return MultiReport(
@@ -67,7 +89,18 @@ def report_run(result: MultiResult, *, risk_free_annual: Decimal = _ZERO) -> Mul
         traders=traders,
         risk_decisions=dict(counts),
         system_tripped_on=result.trips.system,
+        unpaid_releasers=tuple(t for t, due in result.dues.items() if due > 0),
     )
+
+
+def funded_curve(
+    result: MultiResult, trader: str
+) -> tuple[tuple[EquityPoint, ...], dict[date, Decimal]]:
+    """The trader's points from its first close with capital, and its later flows."""
+    every = result.trader_equity[trader]
+    points = every[next((i for i, p in enumerate(every) if p.total_value_sek), len(every)) :]
+    flows = result.flows(trader)
+    return points, {d: x for d, x in flows.items() if points and d > points[0].session}
 
 
 def _shortfall(f: FundedBuys) -> Decimal | None:

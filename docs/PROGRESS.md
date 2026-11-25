@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 3 — Ledger and risk
-- **Current task:** T3.6f
+- **Current task:** T3.7
 - **Last updated:** 2026-11-25
 
 ## Phase status
@@ -17,7 +17,7 @@ Status values: Not started · In progress · Gate review · Done · Blocked
 | 0 Setup | Done | 5/5 | PASS ([review](results/phase-0-gate.md)) |
 | 1 Data | Done | 6/6 | PASS ([review](results/phase-1-gate.md)) |
 | 2 Backtest | Done | 7/7 | PASS ([review](results/phase-2-gate.md)) |
-| 3 Ledger and risk | In progress | 5/7 | — |
+| 3 Ledger and risk | In progress | 6/7 | — |
 | 4 IBKR | Not started | 0/6 | — |
 | 5 Dashboard | Not started | 0/5 | — |
 | 6 Paper trading | Not started | 0/3 | — |
@@ -35,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-25 | T3.6f share-change readings confirmed; share 0 replans until flat; flow-adjusted returns are 0 below 100 SEK with sessions counted; gate uses constant-share runs, same-window benchmark otherwise; contracts budget text corrected (decision-maker, owner may override) | Design left these open |
 | 2026-11-25 | T3.6i gets a third, last, limited review round; default run id = `mb` + 8 hex of canonical JSON (v1, window, 2-decimal cash, enabled traders, risk, costs, benchmark, data snapshot), without code version: rerunning after a code change needs `--run-id` (decision-maker, owner may override) | Two rejected rounds; the id ignored costs and benchmark |
 | 2026-11-24 | T3.6e split: CLI and report moved to T3.6i (before T3.6f). Storing a backtest run in the ledger is opt-in in the CLI, because ledger rows are immutable | Diff size; orchestrator default |
 | 2026-11-24 | Rule 8 clips oversized SELLs over sessions instead of rejecting them (replaces no clipping for sells; BUYs still rejected, cap 0.5 unchanged), new subtask T3.6h; T3.6c engine details confirmed (decision-maker, owner may override) | A permanently rejected exit defeats rules 3 and 4; rule 6 already bounds sells by holdings. Recorded as a loosening; evidence is structural, not gate results |
@@ -63,6 +64,7 @@ One line per finished task, newest first.
 
 | Date | Task | Result | Commit |
 |---|---|---|---|
+| 2026-11-25 | T3.6f Dated allocations and transfers | Share changes inside the window: entitlements fixed at the change, dues paid from SEK cash to `unallocated`, claims funded by trader id; share 0 replans until flat; flow-adjusted indices (exact until the first flow, then 20 dp against 1) and metrics with a 100 SEK floor; transfers posted as withdrawal + deposit; report shows transfers, dues, windows and low-capital sessions. Constant-share behaviour identical (digests from HEAD, Phase 2 report byte-identical, real-data smoke run unchanged). 1314 passed incl. DB. finance-reviewer CHANGES_REQUESTED (a transfer alone could trip rule 3; share 0 and floor per new decisions) then APPROVE (312,100 index closes, 320 engine runs, 0 wrong trips); eng-reviewer APPROVE twice. Deferred minors: one `selling_out` helper, unused report fields, rounded report pins, comment on the zero-start index. Completes T3.6: ledger reconciles every session in tests and in the real-data smoke run. | this commit |
 | 2026-11-25 | T3.6i Multi-trader CLI and report | `tradingbot multi-backtest`: enforced (headline, gate) and monitor run plus benchmark over the same window, cash and costs; record, reconcile and P&L checks always run; `--store` opt-in, enforced run only, one transaction; deterministic HTML report (`backtest/multi_run.py`, `multi_html.py`). Trader id `system` reserved. Real-data smoke run 2011-2026 without storing: all daily checks pass, output deterministic, no drawdown trips; system CAGR 3.47%, max DD 13.93%, Sharpe 0.52 vs benchmark 13.13%, 29.95%, 0.87 (default parameters, 50/50 trend and momentum; not the gate evaluation). 1186 passed incl. DB. finance-reviewer CHANGES_REQUESTED twice (untested wiring, id length, then id ignoring costs) then APPROVE; eng-reviewer CHANGES_REQUESTED then APPROVE twice; third round allowed by decision-maker. Deferred minors: normalise Decimal scale in the run id, split the long id test, stricter `error:` assertion. | this commit |
 | 2026-11-25 | T3.6e Snapshots, metrics, P&L identity | Migration 0005 `snapshots` (immutable, per scenario, session and trader plus system), written by `store_run(session, result, ids, market)`. `backtest/multi_pnl.py`: daily P&L decomposition from posted lines, exact identity, plus checks of net capital, dividends, average cost, fixing dates and NAV against the engine. `backtest/multi_report.py` `report_run`: per-trader and system metrics through shared `curve_metrics`, funding shortfall, reduced buys, risk counts per (rule, action), trips. Shared `engine.split_close`. 1145 passed incl. DB; Phase 2 backtest report byte-identical. finance-reviewer CHANGES_REQUESTED (net capital unchecked) then APPROVE (20 of 20 mutants killed); eng-reviewer APPROVE twice. Deferred minors: shared pre-trade guard in `decompose_run`, extract its per-day comparison. T3.6f must replace the constant net-capital expectation and pass flow-adjusted input. | this commit |
 | 2026-11-24 | T3.6d Ledger recorder and reconciliation | `backtest/multi_ledger.py`: pure recorder from engine events to postings with deterministic broker ids, and reconciliation folded from posted lines (positions, cash, commissions and FX fees per session, per trader and against SimBroker). `backtest/multi_store.py` `store_run`: instrument and id-length checks, duplicate run refused, `StoreError` with context, risk decisions included. Engine rejects a held 1:1 split. 1043 passed incl. DB. finance-reviewer CHANGES_REQUESTED (tests blind to FX rates of internal fills and splits; code correct) then APPROVE (mutants re-run and caught, goldens recomputed, 264 extra seeds); eng-reviewer APPROVE twice; minor fixes applied. Not representable, raises: cash in lieu of 0.00, removal leaving zero basis (ledger.md). For T3.6i: call `check_broker_id_length` before simulating. | this commit |

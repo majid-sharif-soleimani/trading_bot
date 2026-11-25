@@ -17,9 +17,16 @@ from tradingbot.strategies.registry import build_strategy
 SYMBOLS = tuple(i.symbol for i in ALL)
 
 
-def simulate(data: dict[str, Any]) -> MultiResult:
+def simulate(data: dict[str, Any], known: date | None = None) -> MultiResult:
+    """`known`: share changes after this day do not exist yet."""
+    days = data["sessions"]
+    shares = {"bh": "0.1 0.4 0", "mom": "0.4 0.1 0.5", "trend": "0.3 0.4 0.5"}
+
     def trader(tid: str, name: str, schedule: Schedule, share: str, **params: Any) -> EngineTrader:
-        return EngineTrader(tid, build_strategy(name, params, SYMBOLS), SYMBOLS, schedule, D(share))
+        dated = zip((days[20], days[31], days[46]), shares[tid].split(), strict=True)
+        changes = tuple((d, D(s)) for d, s in dated if known is None or d <= known)
+        strategy = build_strategy(name, params, SYMBOLS)
+        return EngineTrader(tid, strategy, SYMBOLS, schedule, D(share), changes)
 
     return run_multi_backtest(
         traders=[
@@ -75,6 +82,7 @@ def until(r: MultiResult, cut: date) -> tuple[object, ...]:
         [n for n in r.order_notes if n.note.session <= cut],
         [d for d in r.decisions if d.decision.as_of <= cut],
         [x for x in r.risk_runs if x.decision_date <= cut],
+        [x for x in r.transfers if x.session <= cut],
         {t: d for t, d in r.trips.traders.items() if d <= cut},
     )
 
@@ -84,7 +92,7 @@ def until(r: MultiResult, cut: date) -> tuple[object, ...]:
 def test_the_future_never_changes_the_past(seed: int, cut: int) -> None:
     data = market(2000 + seed, 80)
     day = data["sessions"][cut]
-    base, other = simulate(data), simulate(perturbed(data, day))
+    base, other = simulate(data), simulate(perturbed(data, day), day)
     assert until(base, day) == until(other, day)
     assert len(until(base, day)[2]) > 3  # type: ignore[arg-type]
     # the perturbation bites on the very next session

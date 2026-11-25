@@ -65,8 +65,10 @@ def trader(
     share: str,
     symbols: Sequence[str],
     schedule: Schedule = Schedule.DAILY,
+    changes: Mapping[date, str] | None = None,
 ) -> EngineTrader:
-    return EngineTrader(tid, Script(plan), tuple(symbols), schedule, D(share))
+    later = tuple((d, D(s)) for d, s in (changes or {}).items())
+    return EngineTrader(tid, Script(plan), tuple(symbols), schedule, D(share), later)
 
 
 def series(

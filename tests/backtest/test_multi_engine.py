@@ -1,5 +1,6 @@
 """Hand-checked multi-trader scenarios (costs of `cost_config`: zero slippage)."""
 
+import re
 from datetime import date
 from decimal import Decimal as D
 
@@ -60,7 +61,7 @@ def test_crossing_eur_and_reduction() -> None:
     )  # fmt: skip
     # Start: a 50 000.005 and b 30 000.003 floored to cents; the rest is unallocated.
     assert (sek(r, "a", D0), sek(r, "b", D0)) == (D("50000.00"), D("30000.00"))
-    assert r.unallocated_sek == D("20000.01")
+    assert r.start_unallocated_sek == D("20000.01")
     # Jan 3: a buys 0.8 * 50 000 / 100 = 400 AAA: 40 000 + 20 -> cash 9980.
     #   b buys 0.5 * 30 000 / 500 = 30 BBB: 1503 EUR = 15 030 + fee 20 -> cash 14 950.
     assert (sek(r, "a", D1), sek(r, "b", D1)) == (D("9980.00"), D("14950.00"))
@@ -313,9 +314,17 @@ def test_bad_inputs() -> None:
         trader("unallocated", {}, "1", ["AAA"])
     with pytest.raises(ValueError, match="share"):
         trader("a", {}, "1.1", ["AAA"])
+    with pytest.raises(ValueError, match="share"):
+        trader("a", {}, "1", ["AAA"], changes={D1: "-0.1"})
+    with pytest.raises(ValueError, match="ascending"):
+        trader("a", {}, "1", ["AAA"], changes={D2: "0.1", D1: "0.2"})
+    late = trader("c", {D0: {}}, "0.4", ["AAA"], changes={D2: "0.5"})
+    message = "r: shares sum to more than 1 on 2024-01-04: 1.1 (a 0.6, c 0.5)"
+    with pytest.raises(ValueError, match=re.escape(message)):
+        run([a, late], DAYS, bars)
 
 
-def test_engine_trader_needs_a_constant_share() -> None:
+def test_engine_trader_takes_the_share_changes_of_the_window() -> None:
     def config(*shares: tuple[date, str]) -> TraderConfig:
         return TraderConfig.model_validate(
             {
@@ -325,13 +334,14 @@ def test_engine_trader_needs_a_constant_share() -> None:
             }
         )  # fmt: skip
 
-    same = config((D0, "0.5"), (D2, "0.5"), (D4, "0.6"))
-    t = engine_trader(same, D0, D3)
+    same = config((D0, "0.5"), (D2, "0.2"), (D4, "0.6"))
+    t = engine_trader(same, D1, D3)
     assert (t.trader_id, t.share, t.schedule, t.symbols) == (
         "a", D("0.5"), Schedule.WEEKLY, ("AAA",),
     )  # fmt: skip
-    with pytest.raises(ValueError, match="share changes on 2024-01-08"):
-        engine_trader(same, D0, D4)
+    assert t.changes == ((D2, D("0.2")),)
+    assert [t.share_on(d) for d in (D1, D2, D3)] == [D("0.5"), D("0.2"), D("0.2")]
+    assert engine_trader(same, D2, D4).changes == ((D4, D("0.6")),)
     with pytest.raises(ValueError, match="a: trader is disabled"):
         engine_trader(same.model_copy(update={"enabled": False}), D0, D3)
 

@@ -352,7 +352,7 @@ def test_a_result_without_capital_raises() -> None:
     equity = {
         t: (replace(p[0], cash={"SEK": D("0.00")}), *p[1:]) for t, p in result.trader_equity.items()
     }
-    empty = replace(result, trader_equity=equity, unallocated_sek=D("0.00"))
+    empty = replace(result, trader_equity=equity, start_unallocated_sek=D("0.00"))
     with pytest.raises(ValueError, match="r: no starting capital"):
         record_run(empty, IDS)
 

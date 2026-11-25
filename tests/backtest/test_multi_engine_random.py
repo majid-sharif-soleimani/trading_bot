@@ -109,6 +109,7 @@ class AuditedRun(multi_engine._Run):
             self.cap[symbol] = limit / share
 
 
+@cache
 def data(seed: int) -> dict[str, Any]:
     return market(1000 + seed, 120, drift=8 if seed in CLIPPED else -8 if seed % 2 else 0)
 
@@ -144,6 +145,7 @@ def check_invariants(r: MultiResult) -> None:
     start = {t: p[0].cash["SEK"] for t, p in r.trader_equity.items()}
     cash: dict[str, dict[str, D]] = {t: defaultdict(D, SEK=v) for t, v in start.items()}
     held: dict[str, dict[str, D]] = {t: defaultdict(D) for t in start}
+    unallocated = r.start_unallocated_sek
     for i, point in enumerate(r.equity_curve):
         day = point.session
         for e in (e for e in r.cash_events if e.event.session == day):
@@ -154,6 +156,10 @@ def check_invariants(r: MultiResult) -> None:
             flow = p.sek if p.side is Side.SELL else -p.sek
             cash[p.trader_id]["SEK"] += flow - (p.fx_fee_sek or 0)
             held[p.trader_id][f.symbol] += signed(p)
+        for tid in cash:
+            cash[tid]["SEK"] += r.flows(tid).get(day, 0)
+        unallocated += r.flows("unallocated").get(day, 0)
+        assert unallocated >= 0
         # The results alone rebuild every book, and the books sum to the broker's state.
         for tid, points in r.trader_equity.items():
             mine = points[i]
@@ -167,10 +173,10 @@ def check_invariants(r: MultiResult) -> None:
         for s in SYMBOLS:
             assert point.positions.get(s, D(0)) == sum(h[s] for h in held.values())
         for ccy in ("SEK", "EUR"):
-            total = sum((c[ccy] for c in cash.values()), r.unallocated_sek if ccy == "SEK" else 0)
+            total = sum((c[ccy] for c in cash.values()), unallocated if ccy == "SEK" else 0)
             assert point.cash.get(ccy, D(0)) == total
         values = [p[i].total_value_sek for p in r.trader_equity.values()]
-        diff = point.total_value_sek - sum(values) - r.unallocated_sek
+        diff = point.total_value_sek - sum(values) - unallocated
         assert abs(diff) <= D("0.005") * (len(values) + 1)
 
     for fill in r.fills:

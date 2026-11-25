@@ -17,10 +17,10 @@ from tradingbot.backtest.multi_ledger import check_broker_id_length, reconcile_r
 from tradingbot.backtest.multi_pnl import MarketData, decompose_run
 from tradingbot.backtest.multi_report import MultiReport, report_run
 from tradingbot.backtest.multi_traders import engine_trader
-from tradingbot.backtest.multi_types import EngineTrader, MultiResult
+from tradingbot.backtest.multi_types import EngineTrader, MultiResult, check_shares
 from tradingbot.backtest.run import SeriesRun, run_benchmark
 from tradingbot.risk import RiskConfig
-from tradingbot.traders.config import TraderConfig
+from tradingbot.traders.config import TraderConfig, budget_share_on
 
 
 class MultiConfigError(ValueError):
@@ -76,7 +76,7 @@ class MultiBacktest:
     end: date
     cash: Decimal
     data_snapshot: str
-    traders: tuple[tuple[TraderConfig, Decimal], ...]  # enabled traders with their share
+    traders: tuple[tuple[TraderConfig, Decimal], ...]  # enabled traders with their start share
     enforced: RunOutput  # the headline, the only run for the gate
     monitor: RunOutput  # diagnostic: both drawdown limits 1
     benchmark: SeriesRun
@@ -126,8 +126,7 @@ def run_multi(
     except ValueError as exc:
         raise RunIdTooLongError(str(exc)) from None
     try:
-        # constant shares only, else this raises
-        shares = tuple((c, engine_trader(c, start, end).share) for c in enabled)
+        check_shares(run_id, [engine_trader(c, start, end) for c in enabled])
     except ValueError as exc:
         raise MultiConfigError(str(exc)) from None
     market = MarketData(
@@ -163,6 +162,8 @@ def run_multi(
     bench = run_benchmark(
         inputs, benchmark_symbol, start=start, end=end, cash=cash, cost_config=cost_config
     )
+    first = enforced.result.equity_curve[0].session
+    shares = tuple((c, budget_share_on(c, first)) for c in enabled)
     return MultiBacktest(
         start, end, cash, inputs.data_snapshot, shares, enforced, monitor, bench, market, ids
     )

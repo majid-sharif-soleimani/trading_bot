@@ -9,7 +9,7 @@ See docs/design/multi-trader.md and docs/design/backtest.md.
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Context, Decimal, localcontext
+from decimal import ROUND_DOWN, ROUND_FLOOR, Context, Decimal, localcontext
 from types import MappingProxyType
 
 from tradingbot.backtest.corporate_actions import CorporateActions, Dividend, Split
@@ -43,7 +43,9 @@ from tradingbot.backtest.multi_types import (
     TraderDecision,
     TraderFillPart,
     TraderNote,
+    Transfer,
     Trips,
+    check_shares,
 )
 from tradingbot.backtest.sim_broker import SimBroker
 from tradingbot.coordinator import (
@@ -114,6 +116,8 @@ def run_multi_backtest(
     for t in traders:
         if unknown := sorted(set(t.symbols) - set(by_symbol)):
             raise ValueError(f"{t.trader_id}: unknown symbols {unknown}")
+    check_shares(run_id, traders)
+    traders = [replace(t, share=t.share_on(days[0])) for t in traders]
     run = _Run(
         traders=sorted(traders, key=lambda t: t.trader_id),
         risk_config=risk_config,
@@ -164,6 +168,10 @@ class _Run:
         self.decide_on = {t.trader_id: decision_sessions(days, t.schedule) for t in traders}
         self.broker = SimBroker(instruments, cost_config, capital)
         self.books = Books(traders, capital, instruments)
+        self.start_unallocated = self.books.unallocated
+        self.shares = {t.trader_id: t.share for t in traders}  # last applied
+        # After a share change: SEK the trader still owes, or (negative) still gets.
+        self.dues: dict[str, Decimal] = {}
         self.last_close: dict[str, Decimal] = {}
         # Orders for the next open, with the outcome of the last order check.
         self.pending: list[_Pending] = []
@@ -181,6 +189,7 @@ class _Run:
         self.fills: list[Fill] = []
         self.trader_fills: list[TraderFillPart] = []
         self.events: list[TraderCashEvent] = []
+        self.transfers: list[Transfer] = []
         self.notes: list[TraderNote] = []
         self.decisions: list[TraderDecision] = []
         self.risk_runs: list[RiskRun] = []
@@ -329,7 +338,7 @@ class _Run:
     # --- the close
 
     def close(self, day: date) -> dict[str, Decimal]:
-        """Carry closes, reconcile, value; returns the one NAV per trader used everywhere."""
+        """Carry closes, reconcile, value; returns the NAV per trader before transfers."""
         for symbol, bars in self.bar_on.items():
             if (bar := bars.get(day)) is not None:
                 self.last_close[symbol] = bar.close
@@ -339,9 +348,64 @@ class _Run:
         self.equity.append(equity_point(day, total, self.broker.cash, self.broker.positions))
         self.system_index.update(total)
         for tid, nav in navs.items():
-            self.trader_equity[tid].append(self.books.by_trader[tid].point(day, nav))
             self.index[tid].update(nav)
         return navs
+
+    def transfer(
+        self, day: date, navs: Mapping[str, Decimal], capital: Decimal
+    ) -> tuple[Mapping[str, Decimal], set[str]]:
+        """Apply new shares, pay dues and fund receivers at the close.
+
+        Returns the NAVs after the flows and who must decide: newly releasing and funded traders.
+        """
+        moved = len(self.transfers)
+        changed = self.apply_shares(day, navs, capital)
+        self.pay_dues(day, changed)
+        deciders = {t for t in changed if self.dues[t] > 0} | self.fund_claims(day)
+        if len(self.transfers) > moved:
+            navs = self.books.navs(self.last_close, rate_fn(self.fx, day))
+        return navs, deciders
+
+    def apply_shares(self, day: date, navs: Mapping[str, Decimal], capital: Decimal) -> set[str]:
+        """Fix the due of every trader whose share changed; it replaces an earlier one."""
+        changed = {t for t, x in self.traders.items() if x.share_on(day) != self.shares[t]}
+        for tid in changed:
+            self.shares[tid] = share = self.traders[tid].share_on(day)
+            with localcontext(Context(prec=28)):
+                entitlement = (share * capital).quantize(_CENT, ROUND_FLOOR)
+                self.dues[tid] = (navs[tid] - entitlement).quantize(_CENT, ROUND_DOWN)
+        return changed
+
+    def pay_dues(self, day: date, changed: Collection[str]) -> None:
+        """Releasing traders pay what they can in SEK, from the close after their change on."""
+        for tid, due in sorted(self.dues.items()):
+            pay = min(due, self.books.by_trader[tid].cash[BASE_CURRENCY])
+            # not on the change day: the trader has not sold for its new budget yet
+            if tid not in changed and pay > 0:
+                self.move(day, tid, -pay)
+
+    def fund_claims(self, day: date) -> set[str]:
+        """Fund receivers from all of `unallocated` by trader id; returns who was funded."""
+        funded: set[str] = set()
+        for tid, due in sorted(self.dues.items()):
+            if due < 0 and tid in self.disabled_on:
+                self.dues[tid] = _ZERO  # a tripped trader never receives capital
+            elif (amount := min(-due, self.books.unallocated)) > 0:
+                self.move(day, tid, amount)
+                funded.add(tid)
+        return funded
+
+    def move(self, day: date, tid: str, amount: Decimal) -> None:
+        self.books.transfer(tid, amount)
+        self.dues[tid] += amount
+        self.transfers.append(Transfer(day, tid, amount))
+
+    def budget(self, tid: str, nav: Decimal) -> Decimal:
+        """What the trader may invest: its NAV without what it owes; nothing with share 0."""
+        if tid not in self.dues:
+            return nav
+        with localcontext(Context(prec=28)):
+            return max(_ZERO, nav - max(_ZERO, self.dues[tid])) if self.shares[tid] else _ZERO
 
     def decide(self, day: date, navs: Mapping[str, Decimal]) -> None:
         """Risk, decisions and the plan for the next open (no new plan on the last session)."""
@@ -359,11 +423,13 @@ class _Run:
         capital = self.books.capital(navs)
 
         def check(
-            weights: Mapping[str, Mapping[str, Decimal]], carried: Sequence[_Pending]
+            weights: Mapping[str, Mapping[str, Decimal]],
+            carried: Sequence[_Pending],
+            budgets: Mapping[str, Decimal],
         ) -> TargetCheck:
             inputs = [
                 TraderRiskInput(
-                    t, w, self.index[t].nav, self.index[t].peak, navs[t], disabled=t in off
+                    t, w, self.index[t].nav, self.index[t].peak, budgets[t], disabled=t in off
                 )
                 for t, w in weights.items()
             ]
@@ -377,37 +443,49 @@ class _Run:
 
         # Rules 3 and 4 cover every trader at every close, deciding or not; only then is it
         # known who decides. Without a trip this call has no effect and is not recorded.
-        probe = check({t: {} for t in self.traders}, ())
+        probe = check({t: {} for t in self.traders}, (), navs)
         tripped = probe.system_trip and not latched
         if tripped:
             self.latched_on = day
         self.disabled_on |= dict.fromkeys(sorted(probe.newly_disabled), day)
+        must: set[str] = set()
+        paused = {t for t, share in self.shares.items() if not share}  # before today
+        if not probe.liquidate:
+            navs, must = self.transfer(day, navs, capital)
+        for tid, nav in navs.items():
+            self.trader_equity[tid].append(self.books.by_trader[tid].point(day, nav))
+            self.index[tid].rebase(nav)
+        budgets = {t: self.budget(t, nav) for t, nav in navs.items()}
         deciders = [
             t
             for t in self.traders
-            if probe.liquidate or self.decides(day, t, t in probe.newly_disabled)
+            if probe.liquidate or self.decides(day, t, t in probe.newly_disabled, t in must)
         ]
         carried = list(self.pending)
         if day != self.last_day:
             reason = NoteReason.HALT_CANCELLED if tripped else NoteReason.CANCELLED_REPLACED
-            carried = self.cancel_pending(day, deciders, selling, reason)
+            exiting = selling | {t for t in paused if not self.shares[t]}
+            carried = self.cancel_pending(day, deciders, exiting, reason)
         targets = probe
         if not probe.liquidate:
             weights = {t: self.target(day, t).weights for t in deciders}
-            targets = check(weights, carried)
+            targets = check(weights, carried, budgets)
         self.record(day, "targets", targets.decisions)
         if targets.halted:
             raise RuntimeError(f"{self.run_key(day)}: unexpected halt of the targets")
         if day != self.last_day:
-            self.plan(day, status, targets.targets, carried, navs, capital)
+            self.plan(day, status, targets.targets, carried, budgets, capital)
 
-    def decides(self, day: date, tid: str, tripped_today: bool) -> bool:
+    def decides(self, day: date, tid: str, tripped_today: bool, must: bool) -> bool:
         if tid in self.disabled_on:  # today's trip, then every session until flat
             return tripped_today or bool(self.books.by_trader[tid].positions)
-        return day in self.decide_on[tid]
+        # share 0 sells out: every session until flat
+        exits = not self.shares[tid] and bool(self.books.by_trader[tid].positions)
+        return day in self.decide_on[tid] or ((must or exits) and day != self.last_day)
 
     def target(self, day: date, tid: str) -> TargetPortfolio:
-        if tid in self.disabled_on:
+        paused = tid in self.dues and not self.shares[tid]
+        if tid in self.disabled_on or paused:
             return TargetPortfolio({})
         snapshot = MarketSnapshot(day, self.trader_bars[tid])
         positions = PositionsView(dict(sorted(self.books.by_trader[tid].positions.items())))
@@ -434,8 +512,9 @@ class _Run:
     ) -> list[_Pending]:
         """Cancel the deciders' orders and return the carried rest.
 
-        A trader already being sold to cash keeps its sells of symbols without a bar today:
-        they cannot be replanned, and a missing bar must only defer the exit.
+        A trader already being sold to cash before today (tripped, or share 0) keeps its sells of
+        symbols without a bar today: they cannot be replanned, and a missing bar must only defer
+        the exit.
         """
         carried: list[_Pending] = []
         for p in self.pending:
@@ -453,7 +532,7 @@ class _Run:
         status: SystemStatus,
         targets: Mapping[str, TargetPortfolio],
         carried: Sequence[_Pending],
-        navs: Mapping[str, Decimal],
+        budgets: Mapping[str, Decimal],
         capital: Decimal,
     ) -> None:
         """Size the targets, net them with the carried orders and run the order check."""
@@ -461,7 +540,7 @@ class _Run:
         prices = {s: bar.close for s in symbols if (bar := self.bar_on[s].get(day)) is not None}
         new = plan_orders(
             [
-                TraderInput(t, navs[t], target, self.books.by_trader[t].positions)
+                TraderInput(t, budgets[t], target, self.books.by_trader[t].positions)
                 for t, target in targets.items()
             ],
             prices,
@@ -519,7 +598,7 @@ class _Run:
             run_id=self.run_id,
             equity_curve=tuple(self.equity),
             trader_equity=MappingProxyType({t: tuple(v) for t, v in self.trader_equity.items()}),
-            unallocated_sek=self.books.unallocated,
+            start_unallocated_sek=self.start_unallocated,
             fills=tuple(self.fills),
             trader_fills=tuple(self.trader_fills),
             cash_events=tuple(self.events),
@@ -529,6 +608,8 @@ class _Run:
             funding=MappingProxyType(dict(self.funding)),
             trips=Trips(self.latched_on, MappingProxyType(dict(self.disabled_on))),
             data_snapshot=data_snapshot,
+            transfers=tuple(self.transfers),
+            dues=MappingProxyType(dict(sorted(self.dues.items()))),
         )
 
 
