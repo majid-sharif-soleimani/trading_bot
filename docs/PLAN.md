@@ -100,6 +100,7 @@ Work can stop after any task. Nothing else needs to be remembered between sessio
 | `docs/design/ledger.md` | Ledger, accounting, reconciliation |
 | `docs/design/backtest.md` | Data and backtest engine |
 | `docs/design/multi-trader.md` | Multi-trader backtest: capital, funding, postings |
+| `docs/design/gate-protocol.md` | Pre-registered Phase 3 gate protocol |
 | `docs/design/execution.md` | IBKR, scheduling, run flow |
 | `docs/design/dashboard-security.md` | Dashboard, alerts, security |
 | `docs/design/evaluation.md` | Metrics, gates, stop conditions |

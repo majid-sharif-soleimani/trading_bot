@@ -5,7 +5,7 @@ Updated by Claude at the end of every task. Plan: [`PLAN.md`](PLAN.md).
 ## Now
 
 - **Current phase:** 3 — Ledger and risk
-- **Current task:** T3.7
+- **Current task:** T3.7a
 - **Last updated:** 2026-11-25
 
 ## Phase status
@@ -35,6 +35,7 @@ Record any change to the plan here, newest first: date, what changed, why.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-11-25 | Gate protocol fixed before any gate run (`design/gate-protocol.md`): five ETFs, 100k headline plus three cash levels, two candidates, numeric criteria, cost stress, one retry batch of at most three candidates, then stop; T3.7 split a-f (decision-maker, owner may override) | Avoid tuning to results; evaluation.md wording is not numeric |
 | 2026-11-25 | T3.6f share-change readings confirmed; share 0 replans until flat; flow-adjusted returns are 0 below 100 SEK with sessions counted; gate uses constant-share runs, same-window benchmark otherwise; contracts budget text corrected (decision-maker, owner may override) | Design left these open |
 | 2026-11-25 | T3.6i gets a third, last, limited review round; default run id = `mb` + 8 hex of canonical JSON (v1, window, 2-decimal cash, enabled traders, risk, costs, benchmark, data snapshot), without code version: rerunning after a code change needs `--run-id` (decision-maker, owner may override) | Two rejected rounds; the id ignored costs and benchmark |
 | 2026-11-24 | T3.6e split: CLI and report moved to T3.6i (before T3.6f). Storing a backtest run in the ledger is opt-in in the CLI, because ledger rows are immutable | Diff size; orchestrator default |

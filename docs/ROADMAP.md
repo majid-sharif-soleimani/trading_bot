@@ -123,6 +123,18 @@ flowchart LR
   T3_6f["✅ T3.6f"]:::done
   T3_6 -.- T3_6f
   T3_7["🔄 T3.7 Backtest evaluation"]:::active
+  T3_7a["🔄 T3.7a"]:::active
+  T3_7 -.- T3_7a
+  T3_7b["⬜ T3.7b"]:::todo
+  T3_7 -.- T3_7b
+  T3_7c["⬜ T3.7c"]:::todo
+  T3_7 -.- T3_7c
+  T3_7d["⬜ T3.7d"]:::todo
+  T3_7 -.- T3_7d
+  T3_7e["⬜ T3.7e"]:::todo
+  T3_7 -.- T3_7e
+  T3_7f["⬜ T3.7f"]:::todo
+  T3_7 -.- T3_7f
   G3["⬜ Gate 3"]:::todo
   T3_1 --> T3_2 --> T3_3 --> T3_4 --> T3_5 --> T3_6 --> T3_7 --> G3
   classDef done fill:#2e7d32,stroke:#1b5e20,color:#ffffff
